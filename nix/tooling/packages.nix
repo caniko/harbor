@@ -5,16 +5,16 @@
 }: let
   cfg = config.programs.harbor;
   system = pkgs.stdenv.hostPlatform.system;
-  rustPkgs = pkgs.extend self.inputs.rust-overlay.overlays.default;
   coreLsp = self.lib.core.mkCoreLsp {inherit pkgs;};
   pythonLsp = self.lib.python.mkPythonLsp {inherit pkgs;};
   jsLsp = self.lib.javascript.mkJsLsp {inherit pkgs;};
   texLsp = self.lib.tex.mkTexLsp {inherit pkgs;};
-  rust = self.lib.rust.mkToolchain {
-    pkgs = rustPkgs;
-    toolchainProfile = cfg.settings.rust.profile;
-    cache.enable = false;
-  };
+  rust =
+    (self.lib.rust.mkRustLsp {
+      inherit pkgs;
+      toolchainProfile = cfg.settings.rust.profile;
+    }).toolchain;
+  goLsp = self.lib.go.mkGoLsp {inherit pkgs;};
   android = assert pkgs.lib.assertMsg
   (cfg.settings.android.platformVersions != [] && cfg.settings.android.buildToolsVersions != [] && cfg.settings.android.ndkVersions != [])
   "harbor: configure settings.android platformVersions, buildToolsVersions and ndkVersions, or override tools.android.package";
@@ -53,7 +53,7 @@ in {
     }).pnpm;
   typescript = jsLsp.typescript-language-server;
   go = self.packages.${system}.go-go;
-  gopls = self.packages.${system}.go-gopls;
+  gopls = goLsp.gopls;
   golangci-lint = self.packages.${system}.go-golangci-lint;
   android = android.androidsdk;
   android-device = self.lib.android.mkAndroidDeviceTools {

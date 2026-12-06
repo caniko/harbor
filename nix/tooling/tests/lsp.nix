@@ -159,6 +159,33 @@
     servers.just-lsp.enable = false;
   };
 
+  # Cross-compiled host configuration (x86_64-linux -> aarch64-linux) with both
+  # the Rust framework and Harbor LSP enabled must share a host-runnable Rust
+  # toolchain with zero binary collision.
+  crossCombinedHome = lib.optionalAttrs (system == "x86_64-linux") {
+    eval = inputs.home-manager.lib.homeManagerConfiguration {
+      pkgs = pkgs.pkgsCross.aarch64-multiplatform;
+      modules = [
+        self.homeManagerModules.default
+        {
+          home = {
+            username = "fixture";
+            homeDirectory = "/home/fixture";
+            stateVersion = "26.05";
+          };
+          programs.harbor = {
+            enable = true;
+            frameworks = ["rust"];
+            lsp = {
+              enable = true;
+              servers = lib.mapAttrs (name: _: {enable = name == "rust-analyzer";}) catalog;
+            };
+          };
+        }
+      ];
+    };
+  };
+
   # Standalone NixOS module (used by consumers such as Canix that do not import
   # nixosModules.default).
   nixosEnabled = standaloneNixos [{programs.harbor.lsp.enable = true;}];
@@ -448,7 +475,14 @@ in
     && combinedNixos.config.programs.harbor.lsp.servers.texlab.package == combinedNixos.config.programs.harbor.tools.texlab.package
     && combinedNixos.config.programs.harbor.lsp.servers.nixd.package == combinedNixos.config.programs.harbor.tools.nixd.package
     && combinedNixos.config.programs.harbor.lsp.servers.taplo.package == combinedNixos.config.programs.harbor.tools.taplo.package
-    && (!(lspLib.supported system "gopls") || combinedNixos.config.programs.harbor.lsp.servers.gopls.package == combinedNixos.config.programs.harbor.tools.gopls.package)
+    && (!(lspLib.supported system "gopls") || (combinedNixos.config.programs.harbor.lsp.servers.gopls.package == combinedNixos.config.programs.harbor.tools.gopls.package && combinedNixos.config.programs.harbor.tools.gopls.package == goplsPkg))
+  );
+  assert system
+  != "x86_64-linux"
+  || (
+    assertGood crossCombinedHome.eval
+    && crossCombinedHome.eval.config.programs.harbor.lsp.servers.rust-analyzer.package == crossCombinedHome.eval.config.programs.harbor.tools.rust.package
+    && crossCombinedHome.eval.config.programs.harbor.tools.rust.package.stdenv.hostPlatform.system == "aarch64-linux"
   );
     pkgs.runCommand "harbor-lsp-contracts" {
       receipts = builtins.unsafeDiscardStringContext (builtins.toJSON result);

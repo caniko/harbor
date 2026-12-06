@@ -77,8 +77,8 @@
     "harbor.lsp: unknown server selection"; let
       names = builtins.attrNames checkedCatalog;
       explicitDisable = name: (servers ? ${name}) && (servers.${name} ? enable) && !servers.${name}.enable;
-      enabled = name: enable && !(explicitDisable name) && (servers.${name}.enable or (checkedCatalog.${name}.default && isSupported name));
-      unsupported = lib.filter (name: enable && !(explicitDisable name) && enabled name && !(isSupported name)) names;
+      enabled = name: enable && (servers.${name}.enable or (checkedCatalog.${name}.default && isSupported name));
+      unsupported = lib.filter (name: enabled name && !(isSupported name)) names;
     in {
       selected = lib.filter (name: enabled name && isSupported name) names;
       inherit unsupported;

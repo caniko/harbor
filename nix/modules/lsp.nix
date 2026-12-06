@@ -43,7 +43,6 @@
 
   shareRustTool =
     toolSelected "rust"
-    && pkgs.stdenv.hostPlatform.system == pkgs.stdenv.buildPlatform.system
     && cfg.rustProfile == config.programs.harbor.settings.rust.profile;
 
   providers = lspLib.providers {
