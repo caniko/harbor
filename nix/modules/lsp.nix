@@ -11,13 +11,13 @@
   options,
   lib,
   pkgs,
-  osConfig ? {},
   ...
 }: let
   inherit (lib) mkOption types;
   cfg = config.programs.harbor.lsp;
   lspLib = self.lib.lsp;
   inherit (lspLib) catalog;
+  toolingCatalog = import ../tooling/catalog.nix;
   system = pkgs.stdenv.hostPlatform.system;
   hasHarborTools = (options.programs.harbor or {}) ? tools;
   hasHarborSettings = (options.programs.harbor or {}) ? settings;
@@ -71,7 +71,7 @@
   resolvedServers = lib.genAttrs selection.selected (name: let
     entry = catalog.${name};
   in {
-    inherit (entry) owner binaries command extensions;
+    inherit (entry) owner binaries;
     package = cfg.servers.${name}.package;
   });
 
@@ -83,7 +83,7 @@
     if hasHarborTools && config.programs.harbor.enable
     then
       map (name: toString config.programs.harbor.tools.${name}.package) (
-        lib.filter (name: lib.elem binary self.lib.tooling.catalog.tools.${name}.provides)
+        lib.filter (name: lib.elem binary toolingCatalog.tools.${name}.provides)
         config.programs.harbor.resolved.selected
       )
     else [];
@@ -96,8 +96,6 @@
   in
     builtins.length (lib.unique (lspOwners ++ toolOwnersFor binary)) > 1)
   lspBinaries;
-
-  inherited = (osConfig.programs.harbor or {}).lsp or {};
 in {
   key = "harbor.${kind}Modules.lsp";
   options.programs.harbor.lsp = {
@@ -110,11 +108,6 @@ in {
         else "nightly";
       defaultText = lib.literalExpression ''config.programs.harbor.settings.rust.profile or "nightly"'';
       description = "harbor-rs toolchain profile used when resolving rust-analyzer.";
-    };
-    inheritSystemSelection = mkOption {
-      type = types.bool;
-      default = false;
-      description = "In Home Manager, inherit NixOS programs.harbor.lsp.enable as an overridable default.";
     };
     servers =
       lib.mapAttrs (name: entry: {
@@ -140,7 +133,7 @@ in {
     resolved = mkOption {
       type = types.attrsOf types.anything;
       readOnly = true;
-      description = "Resolved metadata ({ owner, binaries, command, extensions, package }) for every enabled LSP server.";
+      description = "Resolved metadata ({ owner, binaries, package }) for every enabled LSP server.";
     };
     packages = mkOption {
       type = types.listOf types.package;
@@ -182,8 +175,5 @@ in {
       then {environment.systemPackages = cfg.packages;}
       else {home.packages = cfg.packages;}
     ))
-    (lib.mkIf (kind == "home" && cfg.inheritSystemSelection) {
-      programs.harbor.lsp.enable = lib.mkDefault (inherited.enable or false);
-    })
   ];
 }

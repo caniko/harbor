@@ -138,32 +138,6 @@
     }
   ];
 
-  integrated = inputs.nixpkgs.lib.nixosSystem {
-    inherit system;
-    modules = [
-      self.nixosModules.lsp
-      inputs.home-manager.nixosModules.home-manager
-      {
-        nixpkgs.pkgs = pkgs;
-        boot.isContainer = true;
-        system.stateVersion = "26.05";
-        programs.harbor.lsp.enable = true;
-        home-manager.useGlobalPkgs = true;
-        users.users.inherited.isNormalUser = true;
-        home-manager.users.inherited = {
-          imports = [self.homeManagerModules.lsp];
-          home.stateVersion = "26.05";
-          programs.harbor.lsp.inheritSystemSelection = true;
-        };
-        users.users.independent.isNormalUser = true;
-        home-manager.users.independent = {
-          imports = [self.homeManagerModules.lsp];
-          home.stateVersion = "26.05";
-        };
-      }
-    ];
-  };
-
   darwinDefaultSelection = lspLib.resolveSelection {
     system = "x86_64-darwin";
     enable = true;
@@ -182,9 +156,6 @@
     }
   ];
 
-  # Prove submodule provenance: toolchain-owned LSPs resolve to the exact same
-  # derivations produced by their owning Harbor submodule helpers.
-  coreLsp = self.lib.core.mkCoreLsp {inherit pkgs;};
   rustLspNightly = self.lib.rust.mkRustLsp {
     inherit pkgs;
     toolchainProfile = "nightly";
@@ -192,29 +163,6 @@
   rustLspStable = self.lib.rust.mkRustLsp {
     inherit pkgs;
     toolchainProfile = "stable";
-  };
-  pythonLsp = self.lib.python.mkPythonLsp {inherit pkgs;};
-  jsLsp = self.lib.javascript.mkJsLsp {inherit pkgs;};
-  texLsp = self.lib.tex.mkTexLsp {inherit pkgs;};
-
-  # Small real environment built with mkEnv to verify PATH/bin wiring without
-  # forcing realization of every heavy compiler/LSP in minimal CI runners.
-  minimalDisable = lib.mapAttrs (_: _: {enable = false;}) catalog;
-  smokeEnv = lspLib.mkEnv {
-    inherit pkgs;
-    name = "harbor-lsp-smoke";
-    servers =
-      minimalDisable
-      // {
-        nixd = {
-          enable = true;
-          package = customNixd;
-        };
-        ruff = {
-          enable = true;
-          package = customRuff;
-        };
-      };
   };
 
   # Source-only (`flake = false`) adapter used by consumers that pin Harbor
@@ -242,6 +190,27 @@
       }
     ];
   };
+  # Composing the raw-input module alongside `homeManagerModules.default` shares
+  # the module key; collision checks must still work without `self.lib.tooling`.
+  rawWithDefaultHome = inputs.home-manager.lib.homeManagerConfiguration {
+    inherit pkgs;
+    modules = [
+      fromInputs.homeManagerModule
+      self.homeManagerModules.default
+      {
+        home = {
+          username = "fixture";
+          homeDirectory = "/home/fixture";
+          stateVersion = "26.05";
+        };
+        programs.harbor = {
+          enable = true;
+          frameworks = ["python"];
+          lsp.enable = true;
+        };
+      }
+    ];
+  };
   fromInputsNixos = inputs.nixpkgs.lib.nixosSystem {
     inherit system;
     modules = [
@@ -255,6 +224,45 @@
     ];
   };
 
+  # Overlay parity across flake and raw-input entrypoints: both must honor
+  # consumer `pkgs` overlays through the owning submodule `mk*Lsp` helpers.
+  overlayPkgs = pkgs.extend (_: prev:
+    {
+      nixd = prev.nixd.overrideAttrs (_: {pname = "harbor-overlay-nixd";});
+      crates-lsp = prev.crates-lsp.overrideAttrs (_: {pname = "harbor-overlay-crates-lsp";});
+      basedpyright = prev.basedpyright.overrideAttrs (_: {pname = "harbor-overlay-basedpyright";});
+      typescript-language-server = prev.typescript-language-server.overrideAttrs (_: {pname = "harbor-overlay-tsls";});
+      texlab = prev.texlab.overrideAttrs (_: {pname = "harbor-overlay-texlab";});
+    }
+    // lib.optionalAttrs (lspLib.supported system "gopls") {
+      gopls = prev.gopls.overrideAttrs (_: {pname = "harbor-overlay-gopls";});
+    });
+  flakeOverlayResolved = (lspLib.resolve {pkgs = overlayPkgs;}).resolved;
+  rawOverlayResolved = (fromInputs.lib.resolve {pkgs = overlayPkgs;}).resolved;
+  overlayCheckedServers =
+    ["nixd" "crates-lsp" "basedpyright" "typescript-language-server" "texlab"]
+    ++ lib.optional (lspLib.supported system "gopls") "gopls";
+
+  # Small real environment built with mkEnv to verify PATH/bin wiring without
+  # forcing realization of every heavy compiler/LSP in minimal CI runners.
+  minimalDisable = lib.mapAttrs (_: _: {enable = false;}) catalog;
+  smokeEnv = lspLib.mkEnv {
+    inherit pkgs;
+    name = "harbor-lsp-smoke";
+    servers =
+      minimalDisable
+      // {
+        nixd = {
+          enable = true;
+          package = customNixd;
+        };
+        ruff = {
+          enable = true;
+          package = customRuff;
+        };
+      };
+  };
+
   expectedDefaultCount =
     builtins.length (lib.filter (name: catalog.${name}.default && lspLib.supported system name) (builtins.attrNames catalog));
 
@@ -264,6 +272,7 @@
       disabled = disabled.activationPackage.drvPath;
       homeEnabled = homeEnabled.activationPackage.drvPath;
       fromInputsHome = fromInputsHome.activationPackage.drvPath;
+      rawWithDefaultHome = rawWithDefaultHome.activationPackage.drvPath;
       homeCustomized = homeCustomized.activationPackage.drvPath;
       combinedHomeOverride = combinedHomeOverride.activationPackage.drvPath;
     }
@@ -271,7 +280,6 @@
       nixosEnabled = nixosEnabled.config.system.build.toplevel.drvPath;
       fromInputsNixos = fromInputsNixos.config.system.build.toplevel.drvPath;
       combinedNixos = combinedNixos.config.system.build.toplevel.drvPath;
-      integrated = integrated.config.system.build.toplevel.drvPath;
     };
 in
   # Disabled & master-switch behavior
@@ -287,21 +295,13 @@ in
   assert homeEnabled.config.programs.harbor.lsp.resolved ? rust-analyzer;
   assert homeEnabled.config.programs.harbor.lsp.resolved ? pkl-lsp;
   assert homeEnabled.config.programs.harbor.lsp.resolved ? clangd;
-  # Submodule provenance checks
-  assert homeEnabled.config.programs.harbor.lsp.servers.nixd.package == coreLsp.nixd;
-  assert homeEnabled.config.programs.harbor.lsp.servers.nil.package == coreLsp.nil;
-  assert homeEnabled.config.programs.harbor.lsp.servers.taplo.package == coreLsp.taplo;
+  # Toolchain & overlay parity across flake and raw-input entrypoints
   assert homeEnabled.config.programs.harbor.lsp.servers.rust-analyzer.package == rustLspNightly.rust-analyzer;
-  assert homeEnabled.config.programs.harbor.lsp.servers.crates-lsp.package == rustLspNightly.crates-lsp;
-  assert homeEnabled.config.programs.harbor.lsp.servers.basedpyright.package == pythonLsp.basedpyright;
-  assert homeEnabled.config.programs.harbor.lsp.servers.ruff.package == pythonLsp.ruff;
-  assert homeEnabled.config.programs.harbor.lsp.servers.ty.package == pythonLsp.ty;
-  assert homeEnabled.config.programs.harbor.lsp.servers.typescript-language-server.package == jsLsp.typescript-language-server;
-  assert homeEnabled.config.programs.harbor.lsp.servers.vtsls.package == jsLsp.vtsls;
-  assert homeEnabled.config.programs.harbor.lsp.servers.biome.package == jsLsp.biome;
-  assert homeEnabled.config.programs.harbor.lsp.servers.oxlint.package == jsLsp.oxlint;
-  assert homeEnabled.config.programs.harbor.lsp.servers.texlab.package == texLsp.texlab;
-  assert !(lspLib.supported system "gopls") || homeEnabled.config.programs.harbor.lsp.servers.gopls.package == self.packages.${system}.go-gopls;
+  assert lib.all (name:
+    flakeOverlayResolved.${name}.package.drvPath
+    == rawOverlayResolved.${name}.package.drvPath
+    && lib.hasPrefix "harbor-overlay-" flakeOverlayResolved.${name}.package.pname)
+  overlayCheckedServers;
   # Opt-out, opt-in, package override, rustProfile override
   assert assertGood homeCustomized;
   assert !(homeCustomized.config.programs.harbor.lsp.resolved ? marksman);
@@ -320,17 +320,17 @@ in
   assert assertGood combinedHomeOverride;
   assert combinedHomeOverride.config.programs.harbor.lsp.servers.ruff.package == customRuff;
   assert rejected combinedHomeConflict;
-  # Source-only (`flake = false`) adapter parity
+  # Source-only (`flake = false`) adapter parity & default composition
   assert assertGood fromInputsHome;
+  assert assertGood rawWithDefaultHome;
   assert builtins.attrNames fromInputsHome.config.programs.harbor.lsp.resolved == builtins.attrNames homeEnabled.config.programs.harbor.lsp.resolved;
   assert fromInputsHome.config.programs.harbor.lsp.servers.rust-analyzer.package == rustLspNightly.rust-analyzer;
-  assert fromInputsHome.config.programs.harbor.lsp.servers.texlab.package == texLsp.texlab;
   assert !pkgs.stdenv.hostPlatform.isLinux
   || (
     assertGood fromInputsNixos
     && builtins.attrNames fromInputsNixos.config.programs.harbor.lsp.resolved == builtins.attrNames nixosEnabled.config.programs.harbor.lsp.resolved
   );
-  # Linux NixOS standalone, combined, and integrated HM inheritance
+  # Linux NixOS standalone and combined Harbor tools derivation sharing
   assert !pkgs.stdenv.hostPlatform.isLinux
   || (
     assertGood nixosEnabled
@@ -343,8 +343,6 @@ in
     && combinedNixos.config.programs.harbor.lsp.servers.nixd.package == combinedNixos.config.programs.harbor.tools.nixd.package
     && combinedNixos.config.programs.harbor.lsp.servers.taplo.package == combinedNixos.config.programs.harbor.tools.taplo.package
     && (!(lspLib.supported system "gopls") || combinedNixos.config.programs.harbor.lsp.servers.gopls.package == combinedNixos.config.programs.harbor.tools.gopls.package)
-    && integrated.config.home-manager.users.inherited.programs.harbor.lsp.enable
-    && !integrated.config.home-manager.users.independent.programs.harbor.lsp.enable
   );
     pkgs.runCommand "harbor-lsp-contracts" {
       receipts = builtins.unsafeDiscardStringContext (builtins.toJSON result);

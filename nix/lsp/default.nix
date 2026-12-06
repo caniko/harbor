@@ -23,7 +23,6 @@
     rustProfile ? "nightly",
     gopls ? null,
   }: let
-    system = pkgs.stdenv.hostPlatform.system;
     coreLsp = self.lib.core.mkCoreLsp {inherit pkgs;};
     rustLsp = self.lib.rust.mkRustLsp {
       inherit pkgs;
@@ -36,8 +35,6 @@
     goLsp =
       if gopls != null
       then {inherit gopls;}
-      else if (self.packages.${system} or {}) ? go-gopls
-      then {gopls = self.packages.${system}.go-gopls;}
       else self.lib.go.mkGoLsp {inherit pkgs;};
     pythonLsp = self.lib.python.mkPythonLsp {inherit pkgs;};
     jsLsp = self.lib.javascript.mkJsLsp {inherit pkgs;};
@@ -91,7 +88,7 @@
       entry = checkedCatalog.${name};
       package = servers.${name}.package or defaults.${name};
     in {
-      inherit (entry) owner binaries command extensions;
+      inherit (entry) owner binaries;
       inherit package;
     });
   in
