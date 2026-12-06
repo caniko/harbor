@@ -65,7 +65,6 @@ in {
       "vscode-html-language-server"
       "vscode-css-language-server"
       "vscode-eslint-language-server"
-      "vscode-markdown-language-server"
     ];
   };
   bash-language-server = server "standalone" {binaries = ["bash-language-server"];};

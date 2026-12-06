@@ -58,14 +58,17 @@
       else null;
   };
 
+  # Short-circuit on static `supported` before touching `providers.${name}` so
+  # platform-excluded providers (e.g. gopls on x86_64-darwin) are never forced,
+  # while still honoring caller `pkgs` platform/broken metadata.
+  serverSupported = name:
+    lspLib.available pkgs providers name;
+
   selection = lspLib.resolveSelection {
     inherit system;
     inherit (cfg) enable;
-    servers = lib.mapAttrs (name: serverCfg:
-      if options.programs.harbor.lsp.servers.${name}.enable.highestPrio < 1500
-      then {inherit (serverCfg) enable;}
-      else {})
-    cfg.servers;
+    isSupported = serverSupported;
+    servers = lib.mapAttrs (_: serverCfg: {inherit (serverCfg) enable;}) cfg.servers;
   };
 
   resolvedServers = lib.genAttrs selection.selected (name: let
@@ -97,6 +100,8 @@
     builtins.length (lib.unique (lspOwners ++ toolOwnersFor binary)) > 1)
   lspBinaries;
 in {
+  # Intentionally shared across flake and `from-inputs.nix` entrypoints so
+  # importing both deduplicates cleanly without duplicate option errors.
   key = "harbor.${kind}Modules.lsp";
   options.programs.harbor.lsp = {
     enable = lib.mkEnableOption "Harbor curated system-level language servers";
@@ -113,7 +118,7 @@ in {
       lib.mapAttrs (name: entry: {
         enable = mkOption {
           type = types.bool;
-          default = cfg.enable && entry.default && lspLib.supported system name;
+          default = cfg.enable && entry.default && serverSupported name;
           defaultText = lib.literalExpression "enabled when programs.harbor.lsp.enable is set, server is in the default set, and supported on this system";
           description = "Install ${name} (owner: ${entry.owner}); explicit values override defaults.";
         };

@@ -8,9 +8,9 @@
   lspLib = self.lib.lsp;
   inherit (lspLib) catalog;
 
-  standaloneHome = modules:
+  standaloneHomeWith = targetPkgs: modules:
     inputs.home-manager.lib.homeManagerConfiguration {
-      inherit pkgs;
+      pkgs = targetPkgs;
       modules =
         [
           self.homeManagerModules.lsp
@@ -24,6 +24,8 @@
         ]
         ++ modules;
     };
+
+  standaloneHome = standaloneHomeWith pkgs;
 
   fullHome = modules:
     inputs.home-manager.lib.homeManagerConfiguration {
@@ -95,6 +97,25 @@
     }
   ];
 
+  # Caller pkgs where a default server is unavailable on this host platform
+  # (e.g. crates-lsp/vscode-langservers-extracted excluded on x86_64-darwin
+  # in a newer nixpkgs pin): default skips into `unavailable`, explicit enable
+  # fails the `unsupported` assertion.
+  unavailableCratesPkgs = pkgs.extend (_: prev: {
+    crates-lsp = prev.crates-lsp.overrideAttrs (old: {
+      meta = (old.meta or {}) // {platforms = [];};
+    });
+  });
+  homeUnavailableDefault = standaloneHomeWith unavailableCratesPkgs [{programs.harbor.lsp.enable = true;}];
+  homeUnavailableExplicit = standaloneHomeWith unavailableCratesPkgs [
+    {
+      programs.harbor.lsp = {
+        enable = true;
+        servers.crates-lsp.enable = true;
+      };
+    }
+  ];
+
   # Standalone NixOS module (used by consumers such as Canix that do not import
   # nixosModules.default).
   nixosEnabled = standaloneNixos [{programs.harbor.lsp.enable = true;}];
@@ -108,6 +129,19 @@
         frameworks =
           ["core" "rust" "python" "javascript" "tex"]
           ++ lib.optional (lspLib.supported system "gopls") "go";
+        lsp.enable = true;
+      };
+    }
+  ];
+
+  # Standalone rust-analyzer exposes only bin/rust-analyzer (no cargo/rustc),
+  # so combining Harbor LSP with an independent NTT toolchain causes no clash.
+  combinedNttHome = fullHome [
+    {
+      programs.harbor = {
+        enable = true;
+        frameworks = ["ntt"];
+        tools.ntt.package = pkgs.hello;
         lsp.enable = true;
       };
     }
@@ -243,8 +277,9 @@
     ["nixd" "crates-lsp" "basedpyright" "typescript-language-server" "texlab"]
     ++ lib.optional (lspLib.supported system "gopls") "gopls";
 
-  # Small real environment built with mkEnv to verify PATH/bin wiring without
-  # forcing realization of every heavy compiler/LSP in minimal CI runners.
+  # Small real environment built with mkEnv to verify PATH/bin wiring, repatched
+  # pkl-lsp execution on Linux, and minimal-surface wrappers for rust-analyzer,
+  # gopls, and clangd.
   minimalDisable = lib.mapAttrs (_: _: {enable = false;}) catalog;
   smokeEnv = lspLib.mkEnv {
     inherit pkgs;
@@ -262,6 +297,9 @@
         };
       };
   };
+  pklLspPkg = homeEnabled.config.programs.harbor.lsp.servers.pkl-lsp.package;
+  clangdPkg = homeEnabled.config.programs.harbor.lsp.servers.clangd.package;
+  goplsPkg = homeEnabled.config.programs.harbor.lsp.servers.gopls.package;
 
   expectedDefaultCount =
     builtins.length (lib.filter (name: catalog.${name}.default && lspLib.supported system name) (builtins.attrNames catalog));
@@ -271,6 +309,7 @@
       harborLspEnv = self.packages.${system}.harbor-lsp.drvPath;
       disabled = disabled.activationPackage.drvPath;
       homeEnabled = homeEnabled.activationPackage.drvPath;
+      homeUnavailableDefault = homeUnavailableDefault.activationPackage.drvPath;
       fromInputsHome = fromInputsHome.activationPackage.drvPath;
       rawWithDefaultHome = rawWithDefaultHome.activationPackage.drvPath;
       homeCustomized = homeCustomized.activationPackage.drvPath;
@@ -280,6 +319,9 @@
       nixosEnabled = nixosEnabled.config.system.build.toplevel.drvPath;
       fromInputsNixos = fromInputsNixos.config.system.build.toplevel.drvPath;
       combinedNixos = combinedNixos.config.system.build.toplevel.drvPath;
+    }
+    // lib.optionalAttrs (system == "x86_64-linux") {
+      combinedNttHome = combinedNttHome.activationPackage.drvPath;
     };
 in
   # Disabled & master-switch behavior
@@ -295,12 +337,21 @@ in
   assert homeEnabled.config.programs.harbor.lsp.resolved ? rust-analyzer;
   assert homeEnabled.config.programs.harbor.lsp.resolved ? pkl-lsp;
   assert homeEnabled.config.programs.harbor.lsp.resolved ? clangd;
+  # Caller pkgs platform availability checks
+  assert assertGood homeUnavailableDefault;
+  assert lib.elem "crates-lsp" homeUnavailableDefault.config.programs.harbor.lsp.unavailable;
+  assert !(homeUnavailableDefault.config.programs.harbor.lsp.resolved ? crates-lsp);
+  assert rejected homeUnavailableExplicit;
   # Toolchain & overlay parity across flake and raw-input entrypoints
   assert homeEnabled.config.programs.harbor.lsp.servers.rust-analyzer.package == rustLspNightly.rust-analyzer;
-  assert lib.all (name:
-    flakeOverlayResolved.${name}.package.drvPath
-    == rawOverlayResolved.${name}.package.drvPath
-    && lib.hasPrefix "harbor-overlay-" flakeOverlayResolved.${name}.package.pname)
+  assert lib.all (name: let
+    flakePkg = flakeOverlayResolved.${name}.package;
+    rawPkg = rawOverlayResolved.${name}.package;
+    unwrapped = flakePkg.passthru.unwrapped or flakePkg;
+  in
+    flakePkg.drvPath
+    == rawPkg.drvPath
+    && lib.hasPrefix "harbor-overlay-" unwrapped.pname)
   overlayCheckedServers;
   # Opt-out, opt-in, package override, rustProfile override
   assert assertGood homeCustomized;
@@ -320,6 +371,7 @@ in
   assert assertGood combinedHomeOverride;
   assert combinedHomeOverride.config.programs.harbor.lsp.servers.ruff.package == customRuff;
   assert rejected combinedHomeConflict;
+  assert system != "x86_64-linux" || assertGood combinedNttHome;
   # Source-only (`flake = false`) adapter parity & default composition
   assert assertGood fromInputsHome;
   assert assertGood rawWithDefaultHome;
@@ -347,9 +399,27 @@ in
     pkgs.runCommand "harbor-lsp-contracts" {
       receipts = builtins.unsafeDiscardStringContext (builtins.toJSON result);
       passAsFile = ["receipts"];
-    } ''
-      mkdir -p "$out"
-      cp "$receiptsPath" "$out/evaluation.json"
-      test "$(${smokeEnv}/bin/nixd)" = harbor-nixd-override
-      test "$(${smokeEnv}/bin/ruff)" = harbor-ruff-override
-    ''
+    } (''
+        mkdir -p "$out"
+        cp "$receiptsPath" "$out/evaluation.json"
+        test "$(${smokeEnv}/bin/nixd)" = harbor-nixd-override
+        test "$(${smokeEnv}/bin/ruff)" = harbor-ruff-override
+
+        # Standalone rust-analyzer exposes only bin/rust-analyzer (no cargo/rustc).
+        test "$(ls -1 ${rustLspNightly.rust-analyzer}/bin)" = "rust-analyzer"
+        ${rustLspNightly.rust-analyzer}/bin/rust-analyzer --version
+
+        # Standalone clangd exposes only bin/clangd (no clang-format/clang-tidy).
+        test "$(ls -1 ${clangdPkg}/bin)" = "clangd"
+        ${clangdPkg}/bin/clangd --version
+      ''
+      + lib.optionalString (lspLib.supported system "gopls") ''
+        # gopls exposes only bin/gopls and suffixes harbor-go's Go onto PATH.
+        test "$(ls -1 ${goplsPkg}/bin)" = "gopls"
+        ${goplsPkg}/bin/gopls version
+      ''
+      + lib.optionalString pkgs.stdenv.hostPlatform.isLinux ''
+        # Repatched Linux pkl-lsp runs cleanly and records consumer glibc.
+        grep -q -- '-glibc-' ${pkgs.writeClosure [pklLspPkg]}
+        ${pklLspPkg}/bin/pkl-lsp --version
+      '')

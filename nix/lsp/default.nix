@@ -32,6 +32,13 @@
         else null;
       toolchainProfile = rustProfile;
     };
+    # When sharing an active `programs.harbor.tools.rust` derivation, reuse it
+    # directly so both surfaces point to the same store path; standalone mode
+    # uses `mkRustLsp`'s `bin/rust-analyzer`-only wrapper.
+    rustAnalyzer =
+      if rustToolchain != null
+      then rustToolchain
+      else rustLsp.rust-analyzer;
     goLsp =
       if gopls != null
       then {inherit gopls;}
@@ -43,7 +50,10 @@
 
     byOwner = {
       core = {inherit (coreLsp) nixd nil taplo;};
-      rust = {inherit (rustLsp) rust-analyzer crates-lsp;};
+      rust = {
+        rust-analyzer = rustAnalyzer;
+        inherit (rustLsp) crates-lsp;
+      };
       go = {inherit (goLsp) gopls;};
       python = {inherit (pythonLsp) basedpyright ruff ty pyright;};
       javascript = {inherit (jsLsp) typescript-language-server vtsls biome oxlint;};
@@ -57,20 +67,25 @@
     "harbor.lsp: standalone.nix keys (${lib.concatStringsSep ", " standaloneProviderNames}) must match standalone catalog entries (${lib.concatStringsSep ", " standaloneCatalogNames})";
       lib.mapAttrs (name: entry: byOwner.${entry.owner}.${name}) checkedCatalog;
 
+  available = pkgs: providerSet: name:
+    supported pkgs.stdenv.hostPlatform.system name
+    && lib.meta.availableOn pkgs.stdenv.hostPlatform providerSet.${name};
+
   resolveSelection = {
     enable ? true,
     system,
     servers ? {},
+    isSupported ? supported system,
   }:
     assert lib.assertMsg (lib.all (name: builtins.hasAttr name checkedCatalog) (builtins.attrNames servers))
     "harbor.lsp: unknown server selection"; let
       names = builtins.attrNames checkedCatalog;
-      enabled = name: enable && (servers.${name}.enable or (checkedCatalog.${name}.default && supported system name));
-      unsupported = lib.filter (name: enable && !(supported system name) && enabled name) names;
+      enabled = name: enable && (servers.${name}.enable or (checkedCatalog.${name}.default && isSupported name));
+      unsupported = lib.filter (name: enable && !(isSupported name) && enabled name) names;
     in {
-      selected = lib.filter (name: enabled name && supported system name) names;
+      selected = lib.filter (name: enabled name && isSupported name) names;
       inherit unsupported;
-      unavailable = lib.filter (name: enable && checkedCatalog.${name}.default && !(supported system name)) names;
+      unavailable = lib.filter (name: enable && checkedCatalog.${name}.default && !(isSupported name)) names;
     };
 
   resolve = {
@@ -82,8 +97,12 @@
     gopls ? null,
   }: let
     system = pkgs.stdenv.hostPlatform.system;
-    selection = resolveSelection {inherit enable system servers;};
     defaults = providers {inherit pkgs rustToolchain rustProfile gopls;};
+    isSupported = name:
+      if servers ? ${name} && servers.${name} ? package
+      then lib.meta.availableOn pkgs.stdenv.hostPlatform servers.${name}.package
+      else available pkgs defaults name;
+    selection = resolveSelection {inherit enable system servers isSupported;};
     resolved = lib.genAttrs selection.selected (name: let
       entry = checkedCatalog.${name};
       package = servers.${name}.package or defaults.${name};
@@ -120,5 +139,5 @@
       };
 in {
   catalog = checkedCatalog;
-  inherit supported providers resolveSelection resolve mkEnv;
+  inherit supported available providers resolveSelection resolve mkEnv;
 }
