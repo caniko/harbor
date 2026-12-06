@@ -43,6 +43,7 @@
 
   shareRustTool =
     toolSelected "rust"
+    && pkgs.stdenv.hostPlatform.system == pkgs.stdenv.buildPlatform.system
     && cfg.rustProfile == config.programs.harbor.settings.rust.profile;
 
   providers = lspLib.providers {
@@ -52,10 +53,6 @@
       then config.programs.harbor.tools.rust.package
       else null;
     rustProfile = cfg.rustProfile;
-    gopls =
-      if toolSelected "gopls" && lspLib.supported system "gopls"
-      then config.programs.harbor.tools.gopls.package
-      else null;
   };
 
   # Check availability of the effective package (including overrides and shared
@@ -68,11 +65,16 @@
     then lib.meta.availableOn pkgs.stdenv.hostPlatform cfg.servers.${name}.package
     else lspLib.supported system name && lib.meta.availableOn pkgs.stdenv.hostPlatform cfg.servers.${name}.package;
 
+  enableExplicit = name: options.programs.harbor.lsp.servers.${name}.enable.highestPrio < 1500;
   selection = lspLib.resolveSelection {
     inherit system;
     inherit (cfg) enable;
     isSupported = serverSupported;
-    servers = lib.mapAttrs (_: serverCfg: {inherit (serverCfg) enable;}) cfg.servers;
+    servers = lib.mapAttrs (name: serverCfg:
+      if enableExplicit name
+      then {inherit (serverCfg) enable;}
+      else {})
+    cfg.servers;
   };
 
   resolvedServers = lib.genAttrs selection.selected (name: let

@@ -140,6 +140,25 @@
     }
   ];
 
+  # Explicitly disabling a server must not force/probe its provider package
+  # even if caller pkgs lacks or throws on that attribute.
+  missingJustLspPkgs = pkgs.extend (_: _: {
+    just-lsp = throw "just-lsp intentionally absent from caller pkgs";
+  });
+  homeDisabledMissingServer = standaloneHomeWith missingJustLspPkgs [
+    {
+      programs.harbor.lsp = {
+        enable = true;
+        servers.just-lsp.enable = false;
+      };
+    }
+  ];
+  envDisabledMissingServer = lspLib.mkEnv {
+    pkgs = missingJustLspPkgs;
+    name = "harbor-lsp-disabled-missing";
+    servers.just-lsp.enable = false;
+  };
+
   # Standalone NixOS module (used by consumers such as Canix that do not import
   # nixosModules.default).
   nixosEnabled = standaloneNixos [{programs.harbor.lsp.enable = true;}];
@@ -335,6 +354,8 @@
       homeEnabled = homeEnabled.activationPackage.drvPath;
       homeUnavailableDefault = homeUnavailableDefault.activationPackage.drvPath;
       homeUnavailableWithCompatibleOverride = homeUnavailableWithCompatibleOverride.activationPackage.drvPath;
+      homeDisabledMissingServer = homeDisabledMissingServer.activationPackage.drvPath;
+      envDisabledMissingServer = envDisabledMissingServer.drvPath;
       fromInputsHome = fromInputsHome.activationPackage.drvPath;
       rawWithDefaultHome = rawWithDefaultHome.activationPackage.drvPath;
       homeCustomized = homeCustomized.activationPackage.drvPath;
@@ -372,6 +393,9 @@ in
   assert !(lib.elem "crates-lsp" homeUnavailableWithCompatibleOverride.config.programs.harbor.lsp.unavailable);
   assert homeUnavailableWithCompatibleOverride.config.programs.harbor.lsp.servers.crates-lsp.package == compatibleCratesOverride;
   assert rejected homeIncompatibleOverride;
+  assert assertGood homeDisabledMissingServer;
+  assert !(homeDisabledMissingServer.config.programs.harbor.lsp.resolved ? just-lsp);
+  assert !(lib.elem "just-lsp" homeDisabledMissingServer.config.programs.harbor.lsp.unavailable);
   # Toolchain & overlay parity across flake and raw-input entrypoints
   assert homeEnabled.config.programs.harbor.lsp.servers.rust-analyzer.package == rustLspNightly.rust-analyzer;
   assert lib.all (name: let

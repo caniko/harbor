@@ -76,12 +76,13 @@
     assert lib.assertMsg (lib.all (name: builtins.hasAttr name checkedCatalog) (builtins.attrNames servers))
     "harbor.lsp: unknown server selection"; let
       names = builtins.attrNames checkedCatalog;
-      enabled = name: enable && (servers.${name}.enable or (checkedCatalog.${name}.default && isSupported name));
-      unsupported = lib.filter (name: enable && !(isSupported name) && enabled name) names;
+      explicitDisable = name: (servers ? ${name}) && (servers.${name} ? enable) && !servers.${name}.enable;
+      enabled = name: enable && !(explicitDisable name) && (servers.${name}.enable or (checkedCatalog.${name}.default && isSupported name));
+      unsupported = lib.filter (name: enable && !(explicitDisable name) && enabled name && !(isSupported name)) names;
     in {
       selected = lib.filter (name: enabled name && isSupported name) names;
       inherit unsupported;
-      unavailable = lib.filter (name: enable && checkedCatalog.${name}.default && !(isSupported name)) names;
+      unavailable = lib.filter (name: enable && !(explicitDisable name) && checkedCatalog.${name}.default && !(isSupported name)) names;
     };
 
   resolve = {
