@@ -6,6 +6,10 @@
   cfg = config.programs.harbor;
   system = pkgs.stdenv.hostPlatform.system;
   rustPkgs = pkgs.extend self.inputs.rust-overlay.overlays.default;
+  coreLsp = self.lib.core.mkCoreLsp {inherit pkgs;};
+  pythonLsp = self.lib.python.mkPythonLsp {inherit pkgs;};
+  jsLsp = self.lib.javascript.mkJsLsp {inherit pkgs;};
+  texLsp = self.lib.tex.mkTexLsp {inherit pkgs;};
   rust = self.lib.rust.mkToolchain {
     pkgs = rustPkgs;
     toolchainProfile = cfg.settings.rust.profile;
@@ -28,7 +32,10 @@ in {
     inherit pkgs;
     profiles = pkgs.lib.optionalAttrs cfg.tools.rust.enable self.lib.rust.opencodeRust.profiles;
   };
-  inherit (pkgs) nixd taplo treefmt sccache uv ruff pyright nodejs bun gradle texlab pandoc mdbook foundry solc;
+  inherit (pkgs) treefmt sccache uv nodejs bun gradle pandoc mdbook foundry solc;
+  inherit (coreLsp) nixd taplo;
+  inherit (pythonLsp) ruff pyright;
+  inherit (texLsp) texlab;
   rust = rust.rustToolchain;
   harbor-rs = self.packages.${system}.rust-harbor-rs;
   harbor-ci = self.packages.${system}.rust-harbor-ci;
@@ -44,7 +51,7 @@ in {
         nodejs-slim = cfg.tools.node.package;
       };
     }).pnpm;
-  typescript = pkgs.typescript-language-server;
+  typescript = jsLsp.typescript-language-server;
   go = self.packages.${system}.go-go;
   gopls = self.packages.${system}.go-gopls;
   golangci-lint = self.packages.${system}.go-golangci-lint;

@@ -17,6 +17,7 @@ in {
       inherit self;
       kind = "nixos";
     })
+    self.nixosModules.lsp
     self.nixosModules.cad-default
     self.nixosModules.rust-buildCache
     self.nixosModules.rust-macosSdk
