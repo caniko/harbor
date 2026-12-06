@@ -58,11 +58,15 @@
       else null;
   };
 
-  # Short-circuit on static `supported` before touching `providers.${name}` so
-  # platform-excluded providers (e.g. gopls on x86_64-darwin) are never forced,
-  # while still honoring caller `pkgs` platform/broken metadata.
+  # Check availability of the effective package (including overrides and shared
+  # Harbor tool packages), short-circuiting on static `supported` when using the
+  # default provider so platform-excluded providers (e.g. gopls on x86_64-darwin)
+  # are never forced.
+  packageOverridden = name: options.programs.harbor.lsp.servers.${name}.package.highestPrio < 1500;
   serverSupported = name:
-    lspLib.available pkgs providers name;
+    if packageOverridden name
+    then lib.meta.availableOn pkgs.stdenv.hostPlatform cfg.servers.${name}.package
+    else lspLib.supported system name && lib.meta.availableOn pkgs.stdenv.hostPlatform cfg.servers.${name}.package;
 
   selection = lspLib.resolveSelection {
     inherit system;

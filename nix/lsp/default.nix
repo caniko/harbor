@@ -26,10 +26,6 @@
     coreLsp = self.lib.core.mkCoreLsp {inherit pkgs;};
     rustLsp = self.lib.rust.mkRustLsp {
       inherit pkgs;
-      toolchain =
-        if rustToolchain != null
-        then {rustToolchain = rustToolchain;}
-        else null;
       toolchainProfile = rustProfile;
     };
     # When sharing an active `programs.harbor.tools.rust` derivation, reuse it

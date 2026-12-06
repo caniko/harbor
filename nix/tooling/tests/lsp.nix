@@ -101,17 +101,41 @@
   # (e.g. crates-lsp/vscode-langservers-extracted excluded on x86_64-darwin
   # in a newer nixpkgs pin): default skips into `unavailable`, explicit enable
   # fails the `unsupported` assertion.
-  unavailableCratesPkgs = pkgs.extend (_: prev: {
-    crates-lsp = prev.crates-lsp.overrideAttrs (old: {
-      meta = (old.meta or {}) // {platforms = [];};
-    });
+  unavailableCratesPkg = pkgs.crates-lsp.overrideAttrs (old: {
+    meta = (old.meta or {}) // {platforms = [];};
   });
+  unavailableCratesPkgs = pkgs.extend (_: _: {
+    crates-lsp = unavailableCratesPkg;
+  });
+  compatibleCratesOverride = pkgs.writeShellScriptBin "crates-lsp" ''exit 0'';
   homeUnavailableDefault = standaloneHomeWith unavailableCratesPkgs [{programs.harbor.lsp.enable = true;}];
   homeUnavailableExplicit = standaloneHomeWith unavailableCratesPkgs [
     {
       programs.harbor.lsp = {
         enable = true;
         servers.crates-lsp.enable = true;
+      };
+    }
+  ];
+  homeUnavailableWithCompatibleOverride = standaloneHomeWith unavailableCratesPkgs [
+    {
+      programs.harbor.lsp = {
+        enable = true;
+        servers.crates-lsp = {
+          enable = true;
+          package = compatibleCratesOverride;
+        };
+      };
+    }
+  ];
+  homeIncompatibleOverride = standaloneHome [
+    {
+      programs.harbor.lsp = {
+        enable = true;
+        servers.crates-lsp = {
+          enable = true;
+          package = unavailableCratesPkg;
+        };
       };
     }
   ];
@@ -310,6 +334,7 @@
       disabled = disabled.activationPackage.drvPath;
       homeEnabled = homeEnabled.activationPackage.drvPath;
       homeUnavailableDefault = homeUnavailableDefault.activationPackage.drvPath;
+      homeUnavailableWithCompatibleOverride = homeUnavailableWithCompatibleOverride.activationPackage.drvPath;
       fromInputsHome = fromInputsHome.activationPackage.drvPath;
       rawWithDefaultHome = rawWithDefaultHome.activationPackage.drvPath;
       homeCustomized = homeCustomized.activationPackage.drvPath;
@@ -337,11 +362,16 @@ in
   assert homeEnabled.config.programs.harbor.lsp.resolved ? rust-analyzer;
   assert homeEnabled.config.programs.harbor.lsp.resolved ? pkl-lsp;
   assert homeEnabled.config.programs.harbor.lsp.resolved ? clangd;
-  # Caller pkgs platform availability checks
+  # Caller pkgs platform availability checks (including package overrides)
   assert assertGood homeUnavailableDefault;
   assert lib.elem "crates-lsp" homeUnavailableDefault.config.programs.harbor.lsp.unavailable;
   assert !(homeUnavailableDefault.config.programs.harbor.lsp.resolved ? crates-lsp);
   assert rejected homeUnavailableExplicit;
+  assert assertGood homeUnavailableWithCompatibleOverride;
+  assert homeUnavailableWithCompatibleOverride.config.programs.harbor.lsp.resolved ? crates-lsp;
+  assert !(lib.elem "crates-lsp" homeUnavailableWithCompatibleOverride.config.programs.harbor.lsp.unavailable);
+  assert homeUnavailableWithCompatibleOverride.config.programs.harbor.lsp.servers.crates-lsp.package == compatibleCratesOverride;
+  assert rejected homeIncompatibleOverride;
   # Toolchain & overlay parity across flake and raw-input entrypoints
   assert homeEnabled.config.programs.harbor.lsp.servers.rust-analyzer.package == rustLspNightly.rust-analyzer;
   assert lib.all (name: let
