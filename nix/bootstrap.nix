@@ -61,7 +61,7 @@ in {
     // {
       cargoArtifacts = craneLib.buildDepsOnly commonArgs;
       nativeBuildInputs = commonArgs.nativeBuildInputs ++ [preCommitBin];
-      nativeCheckInputs = [pkgs.git pkgs.gnupg pkgs.nodejs pkgs.jq pkgs.python3 actionlint] ++ pkgs.lib.optionals pkgs.stdenv.isLinux [pkgs.bubblewrap pkgs.nix pkgs.sqlite];
+      nativeCheckInputs = [pkgs.git pkgs.gnupg pkgs.nodejs pkgs.jq pkgs.python3 actionlint] ++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [pkgs.bubblewrap pkgs.nix pkgs.sqlite];
       # As upstream: namespace integration is qualified outside the build sandbox.
       cargoTestExtraArgs = "-- --skip commands::projects_update::engine::tests::namespace_";
       # Simit's timing-bound integration tests flake on hosted macOS runners
