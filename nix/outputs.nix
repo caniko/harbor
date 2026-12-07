@@ -169,6 +169,10 @@ in {
     };
     pins.macosSdk = (import ../components/macos-sdk/flake.nix).outputs {};
     tooling = import ./tooling/selection.nix {lib = nixlib;};
+    lsp = import ./lsp {
+      lib = nixlib;
+      inherit self;
+    };
   };
   # Read by `canix repo update cache-pin` run in this checkout.
   inherit (rootCachePin) cachePinMeta;
@@ -176,11 +180,23 @@ in {
   # Transitional output adapters, not independent input/source owners.
   legacy = aliases;
   sccache = components.rust.sccache;
-  nixosModules = collectModules "nixosModules" // {default = import ./modules/nixos.nix {inherit self;};};
+  nixosModules =
+    collectModules "nixosModules"
+    // {
+      default = import ./modules/nixos.nix {inherit self;};
+      lsp = import ./modules/lsp.nix {
+        inherit self;
+        kind = "nixos";
+      };
+    };
   homeManagerModules =
     collectModules "homeManagerModules"
     // {
       default = import ./modules/home.nix {inherit self;};
+      lsp = import ./modules/lsp.nix {
+        inherit self;
+        kind = "home";
+      };
       fleetix = import ./modules/fleetix.nix {inherit self;};
       skillnet = import ./modules/skillnet.nix {inherit self;};
     };
@@ -191,6 +207,9 @@ in {
     // companions system
     // {
       harbor-cli = harborCli system;
+      harbor-lsp = self.lib.lsp.mkEnv {
+        pkgs = pkgsFor system {};
+      };
     }
     // nixlib.optionalAttrs (skillsSupported system) {
       llm-skills =
@@ -211,6 +230,7 @@ in {
     };
     bootstrapInputs = import ./bootstrap-contract.nix {inherit self inputs pkgs;};
     moduleContracts = import ./tooling/tests/modules.nix {inherit self inputs pkgs;};
+    lspContracts = import ./tooling/tests/lsp.nix {inherit self inputs pkgs;};
     desktopChecks = nixlib.optionalAttrs (system == "x86_64-linux") (import ./tooling/tests/open-pencil.nix {
       inherit pkgs;
       openPencilCli = self.packages.${system}.open-pencil-cli;
@@ -303,6 +323,7 @@ in {
               template-contract = templateContract;
               bootstrap-inputs = bootstrapInputs;
               module-contracts = moduleContracts;
+              lsp-contracts = lspContracts;
             }
             // portableCoreChecks)
           // nixlib.optionalAttrs (name == "cad" && system == "x86_64-linux") {
@@ -322,6 +343,7 @@ in {
       template-contract = templateContract;
       bootstrap-inputs = bootstrapInputs;
       harbor-modules = moduleContracts;
+      harbor-lsp = lspContracts;
       harbor-cli = self.packages.${system}.harbor-cli;
       formatting = formatters.${system}.config.build.check self;
     });
