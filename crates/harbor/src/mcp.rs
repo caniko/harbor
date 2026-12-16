@@ -18,12 +18,26 @@ use serde::{Deserialize, Serialize};
 
 use crate::align::align_locks;
 use crate::bump::{BumpOptions, bump, validate_rev};
+use crate::lock_graph::{AnalyzeOptions, analyze_lock_file, resolve_target_paths};
 
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct AlignArgs {
     /// Only align these root inputs (default: every shared input).
     inputs: Option<Vec<String>>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct LockGraphArgs {
+    /// Filter report to specific Harbor component repo name(s).
+    components: Option<Vec<String>>,
+    /// Only include divergent components in the output.
+    #[serde(default)]
+    only_divergent: bool,
+    /// Also emit opt-in suggestions for likely intentional isolations.
+    #[serde(default)]
+    include_intentional: bool,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -112,6 +126,7 @@ pub fn build_server(root: PathBuf, allow_publish: bool) -> Result<Server, ErrorD
             }
         });
     register_align(&mut server, &root)?;
+    register_lock_graph(&mut server, &root)?;
     register_plan(&mut server, &root)?;
     register_bump(&mut server, &root)?;
     Ok(server)
@@ -140,6 +155,42 @@ fn register_align(server: &mut Server, root: &Arc<PathBuf>) -> Result<(), ErrorD
                         })),
                         Ok(Err(error)) => Ok(tool_error("align_failed", &error)),
                         Err(_) => Err(ErrorData::internal_error("align task failed", None)),
+                    }
+                }
+            },
+        ),
+    )
+}
+
+fn register_lock_graph(server: &mut Server, root: &Arc<PathBuf>) -> Result<(), ErrorData> {
+    let graph_root = Arc::clone(root);
+    server.register(
+        Effect::Read,
+        ToolRoute::new(
+            tool::<LockGraphArgs>(
+                "harbor_lock_graph",
+                "Diagnose Harbor input divergence in the checkout's flake.lock and suggest minimal follows",
+                true,
+            )?,
+            move |Parameters(args): Parameters<LockGraphArgs>| {
+                let root = Arc::clone(&graph_root);
+                async move {
+                    match tokio::task::spawn_blocking(move || {
+                        let (lock_path, flake_path) = resolve_target_paths(&root, None, false)?;
+                        let options = AnalyzeOptions {
+                            lock_path,
+                            flake_path,
+                            components: args.components.unwrap_or_default(),
+                            only_divergent: args.only_divergent,
+                            include_intentional: args.include_intentional,
+                        };
+                        analyze_lock_file(&options)
+                    })
+                    .await
+                    {
+                        Ok(Ok(report)) => encoded(&report),
+                        Ok(Err(error)) => Ok(tool_error("lock_graph_failed", &error)),
+                        Err(_) => Err(ErrorData::internal_error("lock_graph task failed", None)),
                     }
                 }
             },

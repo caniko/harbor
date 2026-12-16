@@ -74,7 +74,8 @@ inputs @ {
       src = ../.;
       filter = path: type:
         craneLib.filterCargoSources path type
-        || pkgs.lib.hasSuffix "/Cargo.lock" path;
+        || pkgs.lib.hasSuffix "/Cargo.lock" path
+        || pkgs.lib.hasInfix "/crates/harbor/tests/fixtures" path;
     };
     commonArgs = {
       src = source;

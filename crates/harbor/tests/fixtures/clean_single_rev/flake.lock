@@ -1,0 +1,96 @@
+{
+  "nodes": {
+    "core-sdk": {
+      "inputs": {
+        "harbor-rs": "harbor-rs"
+      },
+      "locked": {
+        "lastModified": 1792700000,
+        "narHash": "sha256-coresdk=",
+        "owner": "example",
+        "repo": "core-sdk",
+        "rev": "1111111111111111111111111111111111111111",
+        "type": "github"
+      },
+      "original": {
+        "owner": "example",
+        "repo": "core-sdk",
+        "rev": "1111111111111111111111111111111111111111",
+        "type": "github"
+      }
+    },
+    "harbor-meta": {
+      "locked": {
+        "lastModified": 1792700000,
+        "narHash": "sha256-hm=",
+        "owner": "caniko",
+        "repo": "harbor-meta",
+        "rev": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "type": "github"
+      },
+      "original": {
+        "owner": "caniko",
+        "repo": "harbor-meta",
+        "type": "github"
+      }
+    },
+    "harbor-rs": {
+      "inputs": {
+        "harbor-meta": "harbor-meta"
+      },
+      "locked": {
+        "lastModified": 1792775513,
+        "narHash": "sha256-hrs=",
+        "owner": "caniko",
+        "repo": "harbor-rs",
+        "rev": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "type": "github"
+      },
+      "original": {
+        "owner": "caniko",
+        "repo": "harbor-rs",
+        "type": "github"
+      }
+    },
+    "root": {
+      "inputs": {
+        "core-sdk": "core-sdk",
+        "harbor-meta": [
+          "harbor-rs",
+          "harbor-meta"
+        ],
+        "harbor-rs": [
+          "core-sdk",
+          "harbor-rs"
+        ],
+        "worker": "worker"
+      }
+    },
+    "worker": {
+      "inputs": {
+        "harbor-meta": [
+          "harbor-meta"
+        ],
+        "harbor-rs": [
+          "harbor-rs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1792700000,
+        "narHash": "sha256-worker=",
+        "owner": "example",
+        "repo": "worker",
+        "rev": "2222222222222222222222222222222222222222",
+        "type": "github"
+      },
+      "original": {
+        "owner": "example",
+        "repo": "worker",
+        "rev": "2222222222222222222222222222222222222222",
+        "type": "github"
+      }
+    }
+  },
+  "root": "root",
+  "version": 7
+}
