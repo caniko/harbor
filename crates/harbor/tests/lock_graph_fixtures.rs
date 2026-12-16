@@ -354,6 +354,7 @@ fn qualification_passes_without_drv_change_and_leaves_consumer_untouched() {
             mode: QualifyMode::Eval,
             system: "x86_64-linux".to_owned(),
             attrs: Vec::new(),
+            components: Vec::new(),
         },
         &runner,
     )
@@ -389,10 +390,11 @@ fn qualification_flags_drv_changes_until_build_check_passes() {
         include_intentional: false,
     })
     .unwrap();
-
+    let clean_lock =
+        fs::read_to_string(fixture_dir("clean_single_rev").join("flake.lock")).unwrap();
     let runner_eval = MockNixRunner {
         lock_ok: true,
-        aligned_lock_json: None,
+        aligned_lock_json: Some(clean_lock.clone()),
         eval_calls: AtomicUsize::new(0),
         before_outputs: single_output("/nix/store/old-app.drv", true),
         after_outputs: single_output("/nix/store/new-app.drv", true),
@@ -405,6 +407,7 @@ fn qualification_flags_drv_changes_until_build_check_passes() {
             mode: QualifyMode::Eval,
             system: "x86_64-linux".to_owned(),
             attrs: Vec::new(),
+            components: Vec::new(),
         },
         &runner_eval,
     )
@@ -415,7 +418,7 @@ fn qualification_flags_drv_changes_until_build_check_passes() {
 
     let runner_check = MockNixRunner {
         lock_ok: true,
-        aligned_lock_json: None,
+        aligned_lock_json: Some(clean_lock),
         eval_calls: AtomicUsize::new(0),
         before_outputs: single_output("/nix/store/old-app.drv", true),
         after_outputs: single_output("/nix/store/new-app.drv", true),
@@ -428,6 +431,7 @@ fn qualification_flags_drv_changes_until_build_check_passes() {
             mode: QualifyMode::Check,
             system: "x86_64-linux".to_owned(),
             attrs: Vec::new(),
+            components: Vec::new(),
         },
         &runner_check,
     )
@@ -464,6 +468,7 @@ fn qualification_rejects_eval_regression_and_flake_check_failure() {
             mode: QualifyMode::Eval,
             system: "x86_64-linux".to_owned(),
             attrs: Vec::new(),
+            components: Vec::new(),
         },
         &runner,
     )
@@ -668,6 +673,7 @@ fn qualification_flags_incompatible_suggestions_as_unsafe() {
             mode: QualifyMode::Eval,
             system: "x86_64-linux".to_owned(),
             attrs: Vec::new(),
+            components: Vec::new(),
         },
         &runner,
     )
@@ -775,6 +781,7 @@ fn qualification_detects_unexpected_root_drift_through_follows_alias() {
             mode: QualifyMode::Check,
             system: "x86_64-linux".to_owned(),
             attrs: Vec::new(),
+            components: Vec::new(),
         },
         &runner,
     )
@@ -783,4 +790,595 @@ fn qualification_detects_unexpected_root_drift_through_follows_alias() {
     assert!(!qual.safe_to_recommend);
     assert_eq!(qual.unexpected_root_changes.len(), 1);
     assert_eq!(qual.unexpected_root_changes[0].input, "nixpkgs");
+}
+
+#[cfg(unix)]
+struct SymlinkGuardRunner {
+    aligned_lock: String,
+}
+
+#[cfg(unix)]
+impl NixRunner for SymlinkGuardRunner {
+    fn flake_lock(&self, work_dir: &Path) -> Result<CommandOutcome> {
+        assert!(
+            !fs::symlink_metadata(work_dir.join("flake.nix"))?
+                .file_type()
+                .is_symlink(),
+            "work_dir/flake.nix must be a detached regular file"
+        );
+        assert!(
+            !fs::symlink_metadata(work_dir.join("flake.lock"))?
+                .file_type()
+                .is_symlink(),
+            "work_dir/flake.lock must be a detached regular file"
+        );
+        fs::write(work_dir.join("flake.lock"), &self.aligned_lock)?;
+        Ok(CommandOutcome {
+            ok: true,
+            stderr: String::new(),
+        })
+    }
+
+    fn eval_outputs(
+        &self,
+        _work_dir: &Path,
+        _system: &str,
+        _attrs: &[String],
+    ) -> Result<std::result::Result<BTreeMap<String, EvaluatedOutput>, String>> {
+        Ok(Ok(single_output("/nix/store/aaa-app.drv", true)))
+    }
+
+    fn flake_check(
+        &self,
+        _work_dir: &Path,
+        _system: &str,
+        _no_build: bool,
+    ) -> Result<CommandOutcome> {
+        Ok(CommandOutcome {
+            ok: true,
+            stderr: String::new(),
+        })
+    }
+}
+
+struct CapturePatchedFlakeRunner {
+    aligned_lock: String,
+    captured_flake: std::sync::Mutex<String>,
+}
+
+impl NixRunner for CapturePatchedFlakeRunner {
+    fn flake_lock(&self, work_dir: &Path) -> Result<CommandOutcome> {
+        *self.captured_flake.lock().unwrap() = fs::read_to_string(work_dir.join("flake.nix"))?;
+        fs::write(work_dir.join("flake.lock"), &self.aligned_lock)?;
+        Ok(CommandOutcome {
+            ok: true,
+            stderr: String::new(),
+        })
+    }
+
+    fn eval_outputs(
+        &self,
+        _work_dir: &Path,
+        _system: &str,
+        _attrs: &[String],
+    ) -> Result<std::result::Result<BTreeMap<String, EvaluatedOutput>, String>> {
+        Ok(Ok(single_output("/nix/store/aaa-app.drv", true)))
+    }
+
+    fn flake_check(
+        &self,
+        _work_dir: &Path,
+        _system: &str,
+        _no_build: bool,
+    ) -> Result<CommandOutcome> {
+        Ok(CommandOutcome {
+            ok: true,
+            stderr: String::new(),
+        })
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn qualification_detaches_symlinked_flake_and_lock_before_writing() {
+    use std::os::unix::fs::symlink;
+
+    let external = TempDir::new().unwrap();
+    let consumer = TempDir::new().unwrap();
+    let src = fixture_dir("diamond_divergence");
+    let real_flake = external.path().join("real-flake.nix");
+    let real_lock = external.path().join("real-flake.lock");
+    fs::copy(src.join("flake.nix"), &real_flake).unwrap();
+    fs::copy(src.join("flake.lock"), &real_lock).unwrap();
+    let before_flake = fs::read(&real_flake).unwrap();
+    let before_lock = fs::read(&real_lock).unwrap();
+
+    // Absolute symlinks pointing outside the consumer workspace.
+    symlink(&real_flake, consumer.path().join("flake.nix")).unwrap();
+    symlink(&real_lock, consumer.path().join("flake.lock")).unwrap();
+
+    let (lock_path, flake_path) = resolve_target_paths(consumer.path(), None, false).unwrap();
+    let report = analyze_lock_file(&AnalyzeOptions {
+        lock_path,
+        flake_path,
+        components: Vec::new(),
+        only_divergent: false,
+        include_intentional: false,
+    })
+    .unwrap();
+
+    let clean_lock =
+        fs::read_to_string(fixture_dir("clean_single_rev").join("flake.lock")).unwrap();
+    let runner = SymlinkGuardRunner {
+        aligned_lock: clean_lock,
+    };
+    let qual = qualify_report_with_runner(
+        &report,
+        &QualifyOptions {
+            consumer_dir: consumer.path().to_path_buf(),
+            mode: QualifyMode::Eval,
+            system: "x86_64-linux".to_owned(),
+            attrs: Vec::new(),
+            components: Vec::new(),
+        },
+        &runner,
+    )
+    .unwrap();
+
+    assert_eq!(qual.status, "passed_no_drv_change");
+    assert!(qual.safe_to_recommend);
+    // External symlink targets MUST remain untouched.
+    assert_eq!(fs::read(&real_flake).unwrap(), before_flake);
+    assert_eq!(fs::read(&real_lock).unwrap(), before_lock);
+}
+
+#[allow(clippy::too_many_lines)]
+#[test]
+fn qualification_rejects_partial_edits_leaving_accidental_drift() {
+    let temp = TempDir::new().unwrap();
+    // `service-a` is explicitly declared (compatible), while `service-b` is
+    // absent from the parsed inputs (e.g. declared via `inherit` or external
+    // helper), producing one applicable and one incompatible suggestion.
+    let flake_nix = r#"{
+  inputs = {
+    harbor-rs.url = "github:caniko/harbor-rs";
+    service-a.url = "github:caniko/service-a";
+  };
+  outputs = _: {};
+}
+"#;
+    let before_lock = serde_json::json!({
+        "nodes": {
+            "root": {
+                "inputs": {
+                    "harbor-rs": "harbor-rs-canon",
+                    "service-a": "service-a-node",
+                    "service-b": "service-b-node"
+                }
+            },
+            "harbor-rs-canon": {
+                "locked": { "type": "github", "owner": "caniko", "repo": "harbor-rs", "rev": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "lastModified": 3000 }
+            },
+            "service-a-node": {
+                "inputs": { "harbor-rs": "harbor-rs-old-a" },
+                "locked": { "type": "github", "owner": "caniko", "repo": "service-a", "rev": "1111111111111111111111111111111111111111" }
+            },
+            "service-b-node": {
+                "inputs": { "harbor-rs": "harbor-rs-old-b" },
+                "locked": { "type": "github", "owner": "caniko", "repo": "service-b", "rev": "2222222222222222222222222222222222222222" }
+            },
+            "harbor-rs-old-a": {
+                "locked": { "type": "github", "owner": "caniko", "repo": "harbor-rs", "rev": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "lastModified": 2000 }
+            },
+            "harbor-rs-old-b": {
+                "locked": { "type": "github", "owner": "caniko", "repo": "harbor-rs", "rev": "cccccccccccccccccccccccccccccccccccccccc", "lastModified": 1000 }
+            }
+        },
+        "root": "root",
+        "version": 7
+    });
+    // After applying only `service-a`, `service-b/harbor-rs` still drifts.
+    let partial_after_lock = serde_json::json!({
+        "nodes": {
+            "root": {
+                "inputs": {
+                    "harbor-rs": "harbor-rs-canon",
+                    "service-a": "service-a-node",
+                    "service-b": "service-b-node"
+                }
+            },
+            "harbor-rs-canon": {
+                "locked": { "type": "github", "owner": "caniko", "repo": "harbor-rs", "rev": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "lastModified": 3000 }
+            },
+            "service-a-node": {
+                "inputs": { "harbor-rs": ["harbor-rs"] },
+                "locked": { "type": "github", "owner": "caniko", "repo": "service-a", "rev": "1111111111111111111111111111111111111111" }
+            },
+            "service-b-node": {
+                "inputs": { "harbor-rs": "harbor-rs-old-b" },
+                "locked": { "type": "github", "owner": "caniko", "repo": "service-b", "rev": "2222222222222222222222222222222222222222" }
+            },
+            "harbor-rs-old-b": {
+                "locked": { "type": "github", "owner": "caniko", "repo": "harbor-rs", "rev": "cccccccccccccccccccccccccccccccccccccccc", "lastModified": 1000 }
+            }
+        },
+        "root": "root",
+        "version": 7
+    });
+
+    fs::write(temp.path().join("flake.nix"), flake_nix).unwrap();
+    fs::write(
+        temp.path().join("flake.lock"),
+        serde_json::to_string_pretty(&before_lock).unwrap(),
+    )
+    .unwrap();
+
+    let (lock_path, flake_path) = resolve_target_paths(temp.path(), None, false).unwrap();
+    let report = analyze_lock_file(&AnalyzeOptions {
+        lock_path,
+        flake_path,
+        components: Vec::new(),
+        only_divergent: false,
+        include_intentional: false,
+    })
+    .unwrap();
+    assert_eq!(report.suggestions.len(), 2);
+    assert_eq!(
+        report
+            .suggestions
+            .iter()
+            .filter(|s| s.compatible_with_flake_nix)
+            .count(),
+        1
+    );
+
+    let runner = MockNixRunner {
+        lock_ok: true,
+        aligned_lock_json: Some(serde_json::to_string_pretty(&partial_after_lock).unwrap()),
+        eval_calls: AtomicUsize::new(0),
+        before_outputs: single_output("/nix/store/aaa-app.drv", true),
+        after_outputs: single_output("/nix/store/aaa-app.drv", true),
+        check_ok: true,
+    };
+    let qual = qualify_report_with_runner(
+        &report,
+        &QualifyOptions {
+            consumer_dir: temp.path().to_path_buf(),
+            mode: QualifyMode::Eval,
+            system: "x86_64-linux".to_owned(),
+            attrs: Vec::new(),
+            components: Vec::new(),
+        },
+        &runner,
+    )
+    .unwrap();
+
+    assert_eq!(qual.status, "unresolved_accidental_drift");
+    assert!(!qual.safe_to_recommend);
+    assert_eq!(qual.applied_suggestions.len(), 1);
+    assert_eq!(qual.after_component_revisions.get("harbor-rs"), Some(&2));
+}
+
+#[test]
+fn qualification_honors_explicitly_selected_flake_path() {
+    use std::sync::Mutex;
+
+    // Subcase A: sibling `flake.nix` exists with unrelated content, while
+    // `--flake` points to an alternate flake file that matches `flake.lock`.
+    let consumer = TempDir::new().unwrap();
+    let external = TempDir::new().unwrap();
+    let src = fixture_dir("diamond_divergence");
+    fs::copy(src.join("flake.lock"), consumer.path().join("flake.lock")).unwrap();
+    let stale_sibling = "{\n  inputs = {};\n  outputs = _: {};\n}\n";
+    fs::write(consumer.path().join("flake.nix"), stale_sibling).unwrap();
+
+    let explicit_flake = external.path().join("alt-flake.nix");
+    fs::copy(src.join("flake.nix"), &explicit_flake).unwrap();
+    let explicit_before = fs::read_to_string(&explicit_flake).unwrap();
+
+    let (lock_path, flake_path) =
+        resolve_target_paths(consumer.path(), Some(&explicit_flake), false).unwrap();
+    let report = analyze_lock_file(&AnalyzeOptions {
+        lock_path,
+        flake_path,
+        components: Vec::new(),
+        only_divergent: false,
+        include_intentional: false,
+    })
+    .unwrap();
+
+    let clean_lock =
+        fs::read_to_string(fixture_dir("clean_single_rev").join("flake.lock")).unwrap();
+    let runner = CapturePatchedFlakeRunner {
+        aligned_lock: clean_lock.clone(),
+        captured_flake: Mutex::new(String::new()),
+    };
+    let qual = qualify_report_with_runner(
+        &report,
+        &QualifyOptions {
+            consumer_dir: consumer.path().to_path_buf(),
+            mode: QualifyMode::Eval,
+            system: "x86_64-linux".to_owned(),
+            attrs: Vec::new(),
+            components: Vec::new(),
+        },
+        &runner,
+    )
+    .unwrap();
+    assert_eq!(qual.status, "passed_no_drv_change");
+    assert!(qual.safe_to_recommend);
+    let captured = runner.captured_flake.lock().unwrap().clone();
+    assert!(
+        captured.contains("service-a.inputs.harbor-rs.follows = \"harbor-rs\";"),
+        "expected explicitly selected flake to be patched, got:\n{captured}"
+    );
+    assert_eq!(
+        fs::read_to_string(consumer.path().join("flake.nix")).unwrap(),
+        stale_sibling
+    );
+    assert_eq!(
+        fs::read_to_string(&explicit_flake).unwrap(),
+        explicit_before
+    );
+
+    // Subcase B: no sibling `flake.nix` exists at all, only `--flake`.
+    fs::remove_file(consumer.path().join("flake.nix")).unwrap();
+    let runner_no_sibling = CapturePatchedFlakeRunner {
+        aligned_lock: clean_lock,
+        captured_flake: Mutex::new(String::new()),
+    };
+    let qual_no_sibling = qualify_report_with_runner(
+        &report,
+        &QualifyOptions {
+            consumer_dir: consumer.path().to_path_buf(),
+            mode: QualifyMode::Eval,
+            system: "x86_64-linux".to_owned(),
+            attrs: Vec::new(),
+            components: Vec::new(),
+        },
+        &runner_no_sibling,
+    )
+    .unwrap();
+    assert_eq!(qual_no_sibling.status, "passed_no_drv_change");
+    assert!(qual_no_sibling.safe_to_recommend);
+    assert!(!consumer.path().join("flake.nix").exists());
+}
+
+#[allow(clippy::too_many_lines)]
+#[test]
+fn source_only_harbor_input_excluded_from_flake_canonical_and_follows() {
+    let temp = TempDir::new().unwrap();
+    let flake_nix = r#"{
+  inputs = {
+    harbor-rs-src = {
+      url = "github:caniko/harbor-rs";
+      flake = false;
+    };
+    service-a.url = "github:caniko/service-a";
+    service-b.url = "github:caniko/service-b";
+  };
+  outputs = _: {};
+}
+"#;
+    let lock = serde_json::json!({
+        "nodes": {
+            "root": {
+                "inputs": {
+                    "harbor-rs-src": "harbor-rs-src-node",
+                    "service-a": "service-a-node",
+                    "service-b": "service-b-node"
+                }
+            },
+            "harbor-rs-src-node": {
+                "flake": false,
+                "locked": {
+                    "type": "github",
+                    "owner": "caniko",
+                    "repo": "harbor-rs",
+                    "rev": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                    "lastModified": 3000
+                }
+            },
+            "service-a-node": {
+                "inputs": { "harbor-rs": "harbor-rs-flake-old" },
+                "locked": { "type": "github", "owner": "caniko", "repo": "service-a", "rev": "1111111111111111111111111111111111111111" }
+            },
+            "service-b-node": {
+                "inputs": { "harbor-rs": "harbor-rs-flake-new" },
+                "locked": { "type": "github", "owner": "caniko", "repo": "service-b", "rev": "2222222222222222222222222222222222222222" }
+            },
+            "harbor-rs-flake-old": {
+                "locked": {
+                    "type": "github",
+                    "owner": "caniko",
+                    "repo": "harbor-rs",
+                    "rev": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                    "lastModified": 1000
+                }
+            },
+            "harbor-rs-flake-new": {
+                "locked": {
+                    "type": "github",
+                    "owner": "caniko",
+                    "repo": "harbor-rs",
+                    "rev": "cccccccccccccccccccccccccccccccccccccccc",
+                    "lastModified": 2000
+                }
+            }
+        },
+        "root": "root",
+        "version": 7
+    });
+    let lock_path = temp.path().join("flake.lock");
+    let flake_path = temp.path().join("flake.nix");
+    fs::write(&flake_path, flake_nix).unwrap();
+    fs::write(&lock_path, serde_json::to_string_pretty(&lock).unwrap()).unwrap();
+
+    // Test both with flake.nix and lockfile-only (`flake_path: None`).
+    for maybe_flake in [Some(flake_path.clone()), None] {
+        let report = analyze_lock_file(&AnalyzeOptions {
+            lock_path: lock_path.clone(),
+            flake_path: maybe_flake,
+            components: Vec::new(),
+            only_divergent: false,
+            include_intentional: false,
+        })
+        .unwrap();
+
+        let rs = report
+            .components
+            .iter()
+            .find(|c| c.component == "harbor-rs")
+            .unwrap();
+        assert_eq!(
+            rs.canonical.path, "service-b/harbor-rs",
+            "canonical must prefer flake input over source-only root input"
+        );
+        let src_occ = rs
+            .occurrences
+            .iter()
+            .find(|o| o.path_display == "harbor-rs-src")
+            .unwrap();
+        assert_eq!(src_occ.classification, Classification::IntentionalIsolation);
+        assert!(
+            src_occ
+                .reasons
+                .iter()
+                .any(|r| r.code == "source_only_input_boundary")
+        );
+        assert_eq!(report.suggestions.len(), 1);
+        assert_eq!(report.suggestions[0].path_display, "service-a/harbor-rs");
+        assert_eq!(report.suggestions[0].follow_target, "service-b/harbor-rs");
+        assert!(
+            report
+                .suggestions
+                .iter()
+                .all(|s| s.follow_target != "harbor-rs-src")
+        );
+    }
+}
+
+#[allow(clippy::too_many_lines)]
+#[test]
+fn qualification_respects_requested_component_scope_for_remaining_drift() {
+    let temp = TempDir::new().unwrap();
+    let flake_nix = r#"{
+  inputs = {
+    harbor-rs.url = "github:caniko/harbor-rs";
+    service-a.url = "github:caniko/service-a";
+    service-b.url = "github:caniko/service-b";
+  };
+  outputs = _: {};
+}
+"#;
+    let before_lock = serde_json::json!({
+        "nodes": {
+            "root": {
+                "inputs": {
+                    "harbor-rs": "harbor-rs-canon",
+                    "service-a": "service-a-node",
+                    "service-b": "service-b-node"
+                }
+            },
+            "harbor-rs-canon": {
+                "locked": { "type": "github", "owner": "caniko", "repo": "harbor-rs", "rev": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "lastModified": 3000 }
+            },
+            "service-a-node": {
+                "inputs": {
+                    "harbor-rs": "harbor-rs-old",
+                    "harbor-py": "harbor-py-new"
+                },
+                "locked": { "type": "github", "owner": "caniko", "repo": "service-a", "rev": "1111111111111111111111111111111111111111" }
+            },
+            "service-b-node": {
+                "inputs": { "harbor-py": "harbor-py-old" },
+                "locked": { "type": "github", "owner": "caniko", "repo": "service-b", "rev": "2222222222222222222222222222222222222222" }
+            },
+            "harbor-rs-old": {
+                "locked": { "type": "github", "owner": "caniko", "repo": "harbor-rs", "rev": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "lastModified": 1000 }
+            },
+            "harbor-py-new": {
+                "locked": { "type": "github", "owner": "caniko", "repo": "harbor-py", "rev": "cccccccccccccccccccccccccccccccccccccccc", "lastModified": 2000 }
+            },
+            "harbor-py-old": {
+                "locked": { "type": "github", "owner": "caniko", "repo": "harbor-py", "rev": "dddddddddddddddddddddddddddddddddddddddd", "lastModified": 1000 }
+            }
+        },
+        "root": "root",
+        "version": 7
+    });
+    // Relock resolves `harbor-rs` completely while leaving out-of-scope `harbor-py` divergent.
+    let after_lock = serde_json::json!({
+        "nodes": {
+            "root": {
+                "inputs": {
+                    "harbor-rs": "harbor-rs-canon",
+                    "service-a": "service-a-node",
+                    "service-b": "service-b-node"
+                }
+            },
+            "harbor-rs-canon": {
+                "locked": { "type": "github", "owner": "caniko", "repo": "harbor-rs", "rev": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "lastModified": 3000 }
+            },
+            "service-a-node": {
+                "inputs": {
+                    "harbor-rs": ["harbor-rs"],
+                    "harbor-py": "harbor-py-new"
+                },
+                "locked": { "type": "github", "owner": "caniko", "repo": "service-a", "rev": "1111111111111111111111111111111111111111" }
+            },
+            "service-b-node": {
+                "inputs": { "harbor-py": "harbor-py-old" },
+                "locked": { "type": "github", "owner": "caniko", "repo": "service-b", "rev": "2222222222222222222222222222222222222222" }
+            },
+            "harbor-py-new": {
+                "locked": { "type": "github", "owner": "caniko", "repo": "harbor-py", "rev": "cccccccccccccccccccccccccccccccccccccccc", "lastModified": 2000 }
+            },
+            "harbor-py-old": {
+                "locked": { "type": "github", "owner": "caniko", "repo": "harbor-py", "rev": "dddddddddddddddddddddddddddddddddddddddd", "lastModified": 1000 }
+            }
+        },
+        "root": "root",
+        "version": 7
+    });
+    fs::write(temp.path().join("flake.nix"), flake_nix).unwrap();
+    fs::write(
+        temp.path().join("flake.lock"),
+        serde_json::to_string_pretty(&before_lock).unwrap(),
+    )
+    .unwrap();
+
+    let (lock_path, flake_path) = resolve_target_paths(temp.path(), None, false).unwrap();
+    let report = analyze_lock_file(&AnalyzeOptions {
+        lock_path,
+        flake_path,
+        components: vec!["harbor-rs".to_owned()],
+        only_divergent: false,
+        include_intentional: false,
+    })
+    .unwrap();
+    let runner = MockNixRunner {
+        lock_ok: true,
+        aligned_lock_json: Some(serde_json::to_string_pretty(&after_lock).unwrap()),
+        eval_calls: AtomicUsize::new(0),
+        before_outputs: single_output("/nix/store/aaa-app.drv", true),
+        after_outputs: single_output("/nix/store/aaa-app.drv", true),
+        check_ok: true,
+    };
+    let qual = qualify_report_with_runner(
+        &report,
+        &QualifyOptions {
+            consumer_dir: temp.path().to_path_buf(),
+            mode: QualifyMode::Eval,
+            system: "x86_64-linux".to_owned(),
+            attrs: Vec::new(),
+            components: vec!["harbor-rs".to_owned()],
+        },
+        &runner,
+    )
+    .unwrap();
+    assert_eq!(qual.status, "passed_no_drv_change");
+    assert!(qual.safe_to_recommend);
+    assert_eq!(qual.after_component_revisions.get("harbor-rs"), Some(&1));
+    assert!(!qual.after_component_revisions.contains_key("harbor-py"));
 }

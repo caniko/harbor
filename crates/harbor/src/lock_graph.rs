@@ -252,7 +252,17 @@ pub fn analyze_lock_value(
         );
     }
 
-    let graph = traverse_lock(nodes, root_key);
+    let mut graph = traverse_lock(nodes, root_key);
+    if let Some(info) = flake {
+        for occ in &mut graph.harbor_occurrences {
+            if info
+                .spec_for(&occ.path)
+                .is_some_and(|spec| spec.is_non_flake)
+            {
+                occ.is_non_flake = true;
+            }
+        }
+    }
 
     // Group raw Harbor occurrences by component repo name.
     let mut grouped: BTreeMap<String, Vec<RawOccurrence>> = BTreeMap::new();
@@ -263,13 +273,32 @@ pub fn analyze_lock_value(
             .push(occ);
     }
 
-    // Track direct root Harbor inputs (for choosing canonical children like `harbor-rs/harbor-meta`).
+    // Track direct root Harbor flake inputs (for choosing canonical children
+    // like `harbor-rs/harbor-meta`), excluding source-only (`flake = false`)
+    // inputs.
     let root_harbor_inputs: BTreeSet<String> = grouped
         .values()
         .flatten()
-        .filter(|occ| occ.path.len() == 1)
+        .filter(|occ| occ.path.len() == 1 && !occ.is_non_flake)
         .map(|occ| occ.path[0].clone())
-        .chain(graph.root_aliases.keys().cloned())
+        .chain(
+            graph
+                .root_aliases
+                .iter()
+                .filter(|(alias, target_key)| {
+                    let node_non_flake = nodes
+                        .get(target_key.as_str())
+                        .and_then(|n| n.get("flake"))
+                        .and_then(Value::as_bool)
+                        == Some(false);
+                    let flake_non_flake = flake.is_some_and(|info| {
+                        info.spec_for(std::slice::from_ref(*alias))
+                            .is_some_and(|spec| spec.is_non_flake)
+                    });
+                    !node_non_flake && !flake_non_flake
+                })
+                .map(|(alias, _)| alias.clone()),
+        )
         .collect();
 
     let mut all_components = Vec::new();
@@ -282,7 +311,12 @@ pub fn analyze_lock_value(
             &raw_occs,
             &graph.root_aliases,
             &root_harbor_inputs,
+            flake,
         );
+        let canonical_is_non_flake = raw_occs
+            .iter()
+            .find(|o| o.node_key == canonical.node_key && o.path_display == canonical.path)
+            .is_some_and(|o| o.is_non_flake);
         let canonical_node_inputs = nodes
             .get(&canonical.node_key)
             .and_then(Value::as_object)
@@ -316,6 +350,7 @@ pub fn analyze_lock_value(
                 classify_divergence(
                     raw,
                     &canonical,
+                    canonical_is_non_flake,
                     &canonical_node_inputs,
                     canonical_ref.as_deref(),
                     flake,
@@ -692,6 +727,7 @@ struct RawOccurrence {
     original_rev_pinned: bool,
     submodules: bool,
     node_inputs: BTreeSet<String>,
+    is_non_flake: bool,
 }
 
 struct TraversedGraph {
@@ -772,6 +808,8 @@ fn traverse_lock(nodes: &Map<String, Value>, root_key: &str) -> TraversedGraph {
                                 original.and_then(|o| o.get("submodules").and_then(Value::as_bool))
                             })
                             .unwrap_or(false);
+                        let is_non_flake =
+                            target_node.get("flake").and_then(Value::as_bool) == Some(false);
 
                         harbor_occurrences.push(RawOccurrence {
                             source_type: identity.source_type.clone(),
@@ -786,6 +824,7 @@ fn traverse_lock(nodes: &Map<String, Value>, root_key: &str) -> TraversedGraph {
                             original_rev_pinned,
                             submodules,
                             node_inputs: node_input_keys(target_node),
+                            is_non_flake,
                         });
                     }
 
@@ -957,15 +996,28 @@ fn component_family(repo: &str) -> (String, bool) {
 // Canonical target selection & intentional-vs-accidental classification
 // ---------------------------------------------------------------------------
 
+#[allow(clippy::too_many_lines)]
 fn select_canonical(
     component: &str,
     occurrences: &[RawOccurrence],
     root_aliases: &BTreeMap<String, String>,
     root_harbor_inputs: &BTreeSet<String>,
+    flake: Option<&FlakeNixInfo>,
 ) -> CanonicalTarget {
+    // Prefer flake occurrences over source-only (`flake = false`) inputs so
+    // flake consumers are never directed to follow a raw source attrset.
+    let flake_occs: Vec<&RawOccurrence> =
+        occurrences.iter().filter(|occ| !occ.is_non_flake).collect();
+    let pool: Vec<&RawOccurrence> = if flake_occs.is_empty() {
+        occurrences.iter().collect()
+    } else {
+        flake_occs
+    };
+
     // Priority 1: Direct root input (depth == 1).
-    let mut direct: Vec<&RawOccurrence> = occurrences
+    let mut direct: Vec<&RawOccurrence> = pool
         .iter()
+        .copied()
         .filter(|occ| occ.path.len() == 1)
         .collect();
     if !direct.is_empty() {
@@ -991,7 +1043,14 @@ fn select_canonical(
     // Priority 2: Root `follows` alias pointing to one of these occurrences.
     let mut alias_matches: Vec<(&String, &RawOccurrence)> = Vec::new();
     for (alias_name, target_key) in root_aliases {
-        if let Some(occ) = occurrences.iter().find(|o| o.node_key == *target_key) {
+        let alias_is_non_flake = flake.is_some_and(|info| {
+            info.spec_for(std::slice::from_ref(alias_name))
+                .is_some_and(|spec| spec.is_non_flake)
+        });
+        if alias_is_non_flake {
+            continue;
+        }
+        if let Some(occ) = pool.iter().copied().find(|o| o.node_key == *target_key) {
             alias_matches.push((alias_name, occ));
         }
     }
@@ -1016,8 +1075,9 @@ fn select_canonical(
     }
 
     // Priority 3: Child of a canonical root Harbor input (e.g. `harbor-rs/harbor-meta`).
-    let mut root_harbor_children: Vec<&RawOccurrence> = occurrences
+    let mut root_harbor_children: Vec<&RawOccurrence> = pool
         .iter()
+        .copied()
         .filter(|occ| occ.path.len() == 2 && root_harbor_inputs.contains(&occ.path[0]))
         .collect();
     if !root_harbor_children.is_empty() {
@@ -1040,10 +1100,10 @@ fn select_canonical(
     // Priority 4: Shallowest transitive occurrence, breaking ties by highest
     // frequency of revision, then newest lastModified, then path name.
     let mut rev_counts: BTreeMap<&str, usize> = BTreeMap::new();
-    for occ in occurrences {
+    for occ in &pool {
         *rev_counts.entry(occ.rev.as_str()).or_default() += 1;
     }
-    let mut sorted: Vec<&RawOccurrence> = occurrences.iter().collect();
+    let mut sorted: Vec<&RawOccurrence> = pool;
     sorted.sort_by(|a, b| {
         a.path
             .len()
@@ -1071,12 +1131,30 @@ fn select_canonical(
 fn classify_divergence(
     occ: &RawOccurrence,
     canonical: &CanonicalTarget,
+    canonical_is_non_flake: bool,
     canonical_node_inputs: &BTreeSet<String>,
     canonical_ref: Option<&str>,
     flake: Option<&FlakeNixInfo>,
 ) -> (Classification, Vec<ClassificationReason>) {
     let mut intentional_reasons = Vec::new();
 
+    // 0. Source-only (`flake = false`) vs flake evaluation boundary.
+    if occ.is_non_flake != canonical_is_non_flake {
+        intentional_reasons.push(ClassificationReason {
+            code: "source_only_input_boundary".to_owned(),
+            detail: if occ.is_non_flake {
+                format!(
+                    "`{}` is a source-only (`flake = false`) input and cannot be aligned with flake input `{}`",
+                    occ.path_display, canonical.path
+                )
+            } else {
+                format!(
+                    "`{}` is a flake input and cannot follow source-only (`flake = false`) input `{}`",
+                    occ.path_display, canonical.path
+                )
+            },
+        });
+    }
     // 1. Multiple direct root inputs for the same component (e.g. `harbor-rs-legacy`).
     if occ.path.len() == 1 {
         intentional_reasons.push(ClassificationReason {
@@ -1278,12 +1356,18 @@ fn build_minimal_suggestions(
         ) {
             continue;
         }
+        // Never cross the flake vs source-only (`flake = false`) boundary:
+        // pointing a flake input at a source-only target drops flake outputs
+        // (such as `.lib` / `.packages`), and vice versa changes evaluation.
+        let source_is_non_flake = path_is_non_flake(&cand.path, nodes, root_key, flake);
+        let target_is_non_flake = path_is_non_flake(&target_segments, nodes, root_key, flake);
+        if source_is_non_flake != target_is_non_flake {
+            continue;
+        }
 
+        let root_is_non_flake = path_is_non_flake(&cand.path[..1], nodes, root_key, flake);
         let (compatible, placement) = if let Some(info) = flake {
             let root_declared = info.declares_root_input(&cand.path[0]);
-            let root_is_non_flake = info
-                .spec_for(&cand.path[..1])
-                .is_some_and(|spec| spec.is_non_flake);
             let target_root_declared = target_segments
                 .first()
                 .is_some_and(|root| info.declares_root_input(root));
@@ -1304,7 +1388,7 @@ fn build_minimal_suggestions(
                 escape_nix_string(&cand.follow_target)
             );
             (
-                true,
+                !root_is_non_flake,
                 FlakeNixPlacement {
                     container: "inputs".to_owned(),
                     snippet,
@@ -1336,6 +1420,23 @@ fn build_minimal_suggestions(
     suggestions.sort_by(|a, b| a.path.cmp(&b.path));
 
     (suggestions, subsumed_count)
+}
+
+fn path_is_non_flake(
+    path: &[String],
+    nodes: &Map<String, Value>,
+    root_key: &str,
+    flake: Option<&FlakeNixInfo>,
+) -> bool {
+    if flake.is_some_and(|info| info.spec_for(path).is_some_and(|spec| spec.is_non_flake)) {
+        return true;
+    }
+    let segments: Vec<&str> = path.iter().map(String::as_str).collect();
+    resolve_path_segments(nodes, root_key, &segments, 0)
+        .and_then(|key| nodes.get(&key))
+        .and_then(|node| node.get("flake"))
+        .and_then(Value::as_bool)
+        == Some(false)
 }
 
 fn is_strict_prefix(prefix: &[String], full: &[String]) -> bool {

@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand, ValueEnum};
 use harbor_cli::align::{AlignReport, align_locks};
 use harbor_cli::bump::{BumpOptions, BumpReport, bump};
@@ -231,12 +231,17 @@ struct LockGraphCliArgs {
 }
 
 fn lock_graph_command(args: LockGraphCliArgs) -> Result<ExitCode> {
+    if args.qualify && args.no_flake {
+        bail!(
+            "--qualify cannot be combined with --no-flake because qualification patches and evaluates flake.nix"
+        );
+    }
     let (lock_path, flake_path) =
         resolve_target_paths(&args.path, args.flake.as_deref(), args.no_flake)?;
     let options = AnalyzeOptions {
         lock_path: lock_path.clone(),
         flake_path,
-        components: args.components,
+        components: args.components.clone(),
         only_divergent: args.only_divergent,
         include_intentional: args.include_intentional,
     };
@@ -252,6 +257,7 @@ fn lock_graph_command(args: LockGraphCliArgs) -> Result<ExitCode> {
             mode: args.qualify_mode,
             system: args.system.unwrap_or_else(default_nix_system),
             attrs: args.attrs,
+            components: args.components,
         };
         report.qualification = Some(qualify_report(&report, &qualify_opts)?);
     }

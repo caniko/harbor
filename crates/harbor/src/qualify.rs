@@ -54,6 +54,7 @@ pub struct QualifyOptions {
     pub mode: QualifyMode,
     pub system: String,
     pub attrs: Vec<String>,
+    pub components: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -286,11 +287,23 @@ pub fn qualify_report_with_runner<R: NixRunner>(
         });
     }
 
-    let flake_path = options.consumer_dir.join("flake.nix");
-    if !flake_path.is_file() {
+    let Some(selected_flake) = report.flake_path.as_deref() else {
         bail!(
-            "qualification requires flake.nix alongside flake.lock: {} not found",
-            flake_path.display()
+            "qualification requires an analyzed flake.nix (re-run without --no-flake or pass --flake <path>)"
+        );
+    };
+    let source_flake_path = PathBuf::from(selected_flake);
+    if !source_flake_path.is_file() {
+        bail!(
+            "qualification requires flake.nix: {} not found",
+            source_flake_path.display()
+        );
+    }
+    let source_lock_path = PathBuf::from(&report.lock_path);
+    if !source_lock_path.is_file() {
+        bail!(
+            "qualification requires flake.lock: {} not found",
+            source_lock_path.display()
         );
     }
 
@@ -301,9 +314,16 @@ pub fn qualify_report_with_runner<R: NixRunner>(
     let work_dir = temp.path().join("work");
     materialize_isolated_copy(&options.consumer_dir, &work_dir)?;
 
-    let before_lock = read_json(&work_dir.join("flake.lock"))?;
-    let before_root_pins = root_input_pins(&before_lock);
+    // Materialize the explicitly analyzed flake and lockfile as private
+    // regular files inside `work_dir` so `--flake` overrides are honored and
+    // symlinked files can never be mutated through the isolated copy.
+    let work_flake_path = work_dir.join("flake.nix");
+    let work_lock_path = work_dir.join("flake.lock");
+    materialize_regular_file(&source_flake_path, &work_flake_path)?;
+    materialize_regular_file(&source_lock_path, &work_lock_path)?;
 
+    let before_lock = read_json(&work_lock_path)?;
+    let before_root_pins = root_input_pins(&before_lock);
     // 1. Baseline evaluation on the untouched isolated copy.
     let baseline_outputs = match runner.eval_outputs(&work_dir, &options.system, &options.attrs)? {
         Ok(outputs) => outputs,
@@ -337,7 +357,6 @@ pub fn qualify_report_with_runner<R: NixRunner>(
     };
 
     // 2. Patch `<temp>/work/flake.nix` with the proposed minimal follows edits.
-    let work_flake_path = work_dir.join("flake.nix");
     let flake_text = fs::read_to_string(&work_flake_path)
         .with_context(|| format!("read {}", work_flake_path.display()))?;
     let flake_info = FlakeNixInfo::parse(&flake_text);
@@ -347,9 +366,8 @@ pub fn qualify_report_with_runner<R: NixRunner>(
         .collect();
     let applied_suggestions: Vec<String> = applicable.iter().map(|s| s.nix_expr.clone()).collect();
     let patched_flake = flake_info.apply_follows(&edits)?;
-    fs::write(&work_flake_path, &patched_flake)
+    write_detached_regular_file(&work_flake_path, patched_flake.as_bytes())
         .with_context(|| format!("write patched {}", work_flake_path.display()))?;
-
     // 3. Re-lock inside the isolated copy.
     let lock_update = runner.flake_lock(&work_dir)?;
     if !lock_update.ok {
@@ -388,14 +406,15 @@ pub fn qualify_report_with_runner<R: NixRunner>(
     let after_analyze_opts = AnalyzeOptions {
         lock_path: after_lock_path,
         flake_path: Some(work_flake_path),
-        components: Vec::new(),
+        components: options.components.clone(),
         only_divergent: false,
         include_intentional: false,
     };
     let after_report =
         analyze_lock_value(&after_lock, Some(&after_flake_info), &after_analyze_opts)?;
     let after_component_revisions = component_rev_counts(&after_report);
-
+    let remaining_accidental = after_report.summary.accidental_divergences;
+    let skipped_incompatible = report.suggestions.len().saturating_sub(applicable.len());
     // 5. Evaluate aligned outputs and compare drvPaths against baseline.
     let aligned_outputs = match runner.eval_outputs(&work_dir, &options.system, &options.attrs)? {
         Ok(outputs) => outputs,
@@ -452,6 +471,19 @@ pub fn qualify_report_with_runner<R: NixRunner>(
         ("check_failed".to_owned(), false)
     } else if !unexpected_root_changes.is_empty() {
         ("unexpected_root_drift".to_owned(), false)
+    } else if remaining_accidental > 0 {
+        if skipped_incompatible > 0 {
+            notes.push(format!(
+                "Applied {} of {} suggestion(s) ({skipped_incompatible} incompatible with automatic flake.nix editing), leaving {remaining_accidental} unresolved accidental divergence(s); manual edits are required before recommending.",
+                applicable.len(),
+                report.suggestions.len(),
+            ));
+        } else {
+            notes.push(format!(
+                "{remaining_accidental} accidental divergence(s) remained after relocking; alignment is incomplete and NOT safe to recommend."
+            ));
+        }
+        ("unresolved_accidental_drift".to_owned(), false)
     } else if comparison.changed.is_empty() && comparison.removed.is_empty() {
         notes.push(
             "All evaluated packages, checks, and devShells kept identical drvPath values; alignment eliminates redundant lock nodes without triggering rebuilds."
@@ -677,18 +709,44 @@ pub fn materialize_isolated_copy(source_dir: &Path, dest_dir: &Path) -> Result<(
             }
             copy_entry(&src, &dst)?;
         }
-        // Always ensure flake.nix and flake.lock are present even if untracked.
+        // Ensure flake.nix and flake.lock are present as private regular
+        // files even if untracked or symlinked in the consumer checkout.
         for essential in ["flake.nix", "flake.lock"] {
             let src = source_dir.join(essential);
             let dst = dest_dir.join(essential);
-            if src.is_file() && !dst.exists() {
-                copy_entry(&src, &dst)?;
+            if src.is_file() {
+                materialize_regular_file(&src, &dst)?;
             }
         }
         return Ok(());
     }
 
-    copy_dir_filtered(source_dir, dest_dir)
+    copy_dir_filtered(source_dir, dest_dir)?;
+    for essential in ["flake.nix", "flake.lock"] {
+        let src = source_dir.join(essential);
+        let dst = dest_dir.join(essential);
+        if src.is_file() {
+            materialize_regular_file(&src, &dst)?;
+        }
+    }
+    Ok(())
+}
+
+fn materialize_regular_file(src: &Path, dst: &Path) -> Result<()> {
+    let bytes = fs::read(src).with_context(|| format!("read {}", src.display()))?;
+    write_detached_regular_file(dst, &bytes)
+}
+
+fn write_detached_regular_file(dst: &Path, bytes: &[u8]) -> Result<()> {
+    if let Some(parent) = dst.parent() {
+        fs::create_dir_all(parent).with_context(|| format!("mkdir {}", parent.display()))?;
+    }
+    if fs::symlink_metadata(dst).is_ok() {
+        fs::remove_file(dst)
+            .with_context(|| format!("detach existing {} before write", dst.display()))?;
+    }
+    fs::write(dst, bytes).with_context(|| format!("write {}", dst.display()))?;
+    Ok(())
 }
 
 fn git_tracked_files(dir: &Path) -> Option<Vec<PathBuf>> {
