@@ -269,13 +269,18 @@ pub fn format_full_follows_expr(input_path: &[String], follow_target: &str) -> S
 #[must_use]
 pub fn escape_nix_string(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
-    for ch in value.chars() {
+    let mut chars = value.chars().peekable();
+    while let Some(ch) = chars.next() {
         match ch {
             '\\' => out.push_str("\\\\"),
             '"' => out.push_str("\\\""),
             '\n' => out.push_str("\\n"),
             '\r' => out.push_str("\\r"),
             '\t' => out.push_str("\\t"),
+            '$' if chars.peek() == Some(&'{') => {
+                out.push_str("\\${");
+                chars.next();
+            }
             _ => out.push(ch),
         }
     }
@@ -1061,6 +1066,14 @@ mod tests {
                 "      inputs.harbor-rs = {\n        inputs.nixpkgs.follows = \"nixpkgs\";\n        follows = \"harbor-rs\";\n      };"
             ),
             "unexpected patch:\n{patched}"
+        );
+    }
+
+    #[test]
+    fn escape_nix_string_escapes_interpolation_introducers() {
+        assert_eq!(
+            escape_nix_string(r#"/tmp/${release}/"a"\${b}$$${c}$plain"#),
+            r#"/tmp/\${release}/\"a\"\\\${b}$$\${c}$plain"#
         );
     }
 }

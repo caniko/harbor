@@ -1059,12 +1059,13 @@ fn qualification_rejects_partial_edits_leaving_accidental_drift() {
     assert_eq!(qual.after_component_revisions.get("harbor-rs"), Some(&2));
 }
 
+#[allow(clippy::too_many_lines)]
 #[test]
 fn qualification_honors_explicitly_selected_flake_path() {
     use std::sync::Mutex;
 
     // Subcase A: sibling `flake.nix` exists with unrelated content, while
-    // `--flake` points to an alternate flake file that matches `flake.lock`.
+    // `--flake` points to an alternate flake file in the same directory.
     let consumer = TempDir::new().unwrap();
     let external = TempDir::new().unwrap();
     let src = fixture_dir("diamond_divergence");
@@ -1072,7 +1073,7 @@ fn qualification_honors_explicitly_selected_flake_path() {
     let stale_sibling = "{\n  inputs = {};\n  outputs = _: {};\n}\n";
     fs::write(consumer.path().join("flake.nix"), stale_sibling).unwrap();
 
-    let explicit_flake = external.path().join("alt-flake.nix");
+    let explicit_flake = consumer.path().join("alt-flake.nix");
     fs::copy(src.join("flake.nix"), &explicit_flake).unwrap();
     let explicit_before = fs::read_to_string(&explicit_flake).unwrap();
 
@@ -1124,7 +1125,7 @@ fn qualification_honors_explicitly_selected_flake_path() {
     // Subcase B: no sibling `flake.nix` exists at all, only `--flake`.
     fs::remove_file(consumer.path().join("flake.nix")).unwrap();
     let runner_no_sibling = CapturePatchedFlakeRunner {
-        aligned_lock: clean_lock,
+        aligned_lock: clean_lock.clone(),
         captured_flake: Mutex::new(String::new()),
     };
     let qual_no_sibling = qualify_report_with_runner(
@@ -1142,6 +1143,41 @@ fn qualification_honors_explicitly_selected_flake_path() {
     assert_eq!(qual_no_sibling.status, "passed_no_drv_change");
     assert!(qual_no_sibling.safe_to_recommend);
     assert!(!consumer.path().join("flake.nix").exists());
+
+    // Subcase C: cross-directory `--flake` is rejected explicitly rather than
+    // evaluating with mismatched relative-path context.
+    let external_flake = external.path().join("other-flake.nix");
+    fs::copy(src.join("flake.nix"), &external_flake).unwrap();
+    let (ext_lock, ext_flake) =
+        resolve_target_paths(consumer.path(), Some(&external_flake), false).unwrap();
+    let ext_report = analyze_lock_file(&AnalyzeOptions {
+        lock_path: ext_lock,
+        flake_path: ext_flake,
+        components: Vec::new(),
+        only_divergent: false,
+        include_intentional: false,
+    })
+    .unwrap();
+    let runner_external = CapturePatchedFlakeRunner {
+        aligned_lock: clean_lock,
+        captured_flake: Mutex::new(String::new()),
+    };
+    let err = qualify_report_with_runner(
+        &ext_report,
+        &QualifyOptions {
+            consumer_dir: consumer.path().to_path_buf(),
+            mode: QualifyMode::Eval,
+            system: "x86_64-linux".to_owned(),
+            attrs: Vec::new(),
+            components: Vec::new(),
+        },
+        &runner_external,
+    )
+    .expect_err("cross-directory --flake must be rejected during qualification");
+    assert!(
+        err.to_string().contains("same directory"),
+        "unexpected error: {err:#}"
+    );
 }
 
 #[allow(clippy::too_many_lines)]

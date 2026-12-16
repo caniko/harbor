@@ -299,6 +299,25 @@ pub fn qualify_report_with_runner<R: NixRunner>(
             source_flake_path.display()
         );
     }
+    let flake_parent = source_flake_path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let canonical_flake_dir = fs::canonicalize(flake_parent)
+        .with_context(|| format!("resolve directory for {}", source_flake_path.display()))?;
+    let canonical_consumer_dir = fs::canonicalize(&options.consumer_dir).with_context(|| {
+        format!(
+            "resolve consumer directory {}",
+            options.consumer_dir.display()
+        )
+    })?;
+    if canonical_flake_dir != canonical_consumer_dir {
+        bail!(
+            "qualification requires the selected flake ({}) to reside in the same directory as flake.lock ({}) so relative imports remain valid",
+            source_flake_path.display(),
+            options.consumer_dir.display()
+        );
+    }
     let source_lock_path = PathBuf::from(&report.lock_path);
     if !source_lock_path.is_file() {
         bail!(
