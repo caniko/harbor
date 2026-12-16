@@ -1,0 +1,318 @@
+{
+  "nodes": {
+    "framework-b": {
+      "inputs": {
+        "harbor-rs": "harbor-rs_3",
+        "nixpkgs": [
+          "nixpkgs"
+        ],
+        "sub-lib": "sub-lib"
+      },
+      "locked": {
+        "lastModified": 1790000100,
+        "narHash": "sha256-frameworkb=",
+        "owner": "example",
+        "repo": "framework-b",
+        "rev": "2000000000000000000000000000000000000002",
+        "type": "github"
+      },
+      "original": {
+        "owner": "example",
+        "repo": "framework-b",
+        "rev": "2000000000000000000000000000000000000002",
+        "type": "github"
+      }
+    },
+    "framework-b_2": {
+      "inputs": {
+        "harbor-rs": "harbor-rs_5"
+      },
+      "locked": {
+        "lastModified": 1788000000,
+        "narHash": "sha256-frameworkb2=",
+        "owner": "example",
+        "repo": "framework-b",
+        "rev": "2000000000000000000000000000000000000099",
+        "type": "github"
+      },
+      "original": {
+        "owner": "example",
+        "repo": "framework-b",
+        "type": "github"
+      }
+    },
+    "harbor-android": {
+      "inputs": {
+        "harbor-meta": [
+          "harbor-rs",
+          "harbor-meta"
+        ]
+      },
+      "locked": {
+        "lastModified": 1792700000,
+        "narHash": "sha256-ha1=",
+        "owner": "caniko",
+        "repo": "harbor-android",
+        "rev": "7777777777777777777777777777777777777777",
+        "type": "github"
+      },
+      "original": {
+        "owner": "caniko",
+        "repo": "harbor-android",
+        "type": "github"
+      }
+    },
+    "harbor-android_2": {
+      "inputs": {
+        "harbor-meta": [
+          "service-a",
+          "harbor-rs",
+          "harbor-meta"
+        ]
+      },
+      "locked": {
+        "lastModified": 1791000000,
+        "narHash": "sha256-ha2=",
+        "owner": "caniko",
+        "repo": "harbor-android",
+        "rev": "8888888888888888888888888888888888888888",
+        "type": "github"
+      },
+      "original": {
+        "owner": "caniko",
+        "repo": "harbor-android",
+        "type": "github"
+      }
+    },
+    "harbor-meta": {
+      "locked": {
+        "lastModified": 1792700000,
+        "narHash": "sha256-hm1=",
+        "owner": "caniko",
+        "repo": "harbor-meta",
+        "rev": "1111111111111111111111111111111111111111",
+        "type": "github"
+      },
+      "original": {
+        "owner": "caniko",
+        "repo": "harbor-meta",
+        "type": "github"
+      }
+    },
+    "harbor-meta_2": {
+      "locked": {
+        "lastModified": 1791000000,
+        "narHash": "sha256-hm2=",
+        "owner": "caniko",
+        "repo": "harbor-meta",
+        "rev": "2222222222222222222222222222222222222222",
+        "type": "github"
+      },
+      "original": {
+        "owner": "caniko",
+        "repo": "harbor-meta",
+        "type": "github"
+      }
+    },
+    "harbor-meta_3": {
+      "locked": {
+        "lastModified": 1789000000,
+        "narHash": "sha256-hm3=",
+        "owner": "caniko",
+        "repo": "harbor-meta",
+        "rev": "3333333333333333333333333333333333333333",
+        "type": "github"
+      },
+      "original": {
+        "owner": "caniko",
+        "repo": "harbor-meta",
+        "type": "github"
+      }
+    },
+    "harbor-rs": {
+      "inputs": {
+        "harbor-android": "harbor-android",
+        "harbor-meta": "harbor-meta",
+        "nixpkgs": "nixpkgs"
+      },
+      "locked": {
+        "lastModified": 1792775513,
+        "narHash": "sha256-hrs1=",
+        "owner": "caniko",
+        "repo": "harbor-rs",
+        "rev": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "type": "github"
+      },
+      "original": {
+        "owner": "caniko",
+        "repo": "harbor-rs",
+        "rev": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "type": "github"
+      }
+    },
+    "harbor-rs_2": {
+      "inputs": {
+        "harbor-android": "harbor-android_2",
+        "harbor-meta": "harbor-meta_2"
+      },
+      "locked": {
+        "lastModified": 1791000000,
+        "narHash": "sha256-hrs2=",
+        "ref": "trunk",
+        "rev": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "type": "git",
+        "url": "https://github.com/caniko/harbor-rs.git"
+      },
+      "original": {
+        "ref": "trunk",
+        "type": "git",
+        "url": "https://github.com/caniko/harbor-rs.git"
+      }
+    },
+    "harbor-rs_3": {
+      "inputs": {
+        "harbor-meta": "harbor-meta"
+      },
+      "locked": {
+        "lastModified": 1790500000,
+        "narHash": "sha256-hrs3=",
+        "owner": "caniko",
+        "repo": "harbor-rs",
+        "rev": "cccccccccccccccccccccccccccccccccccccccc",
+        "type": "github"
+      },
+      "original": {
+        "owner": "caniko",
+        "repo": "harbor-rs",
+        "type": "github"
+      }
+    },
+    "harbor-rs_4": {
+      "inputs": {
+        "harbor-meta": "harbor-meta_3"
+      },
+      "locked": {
+        "lastModified": 1789000000,
+        "narHash": "sha256-hrs4=",
+        "ref": "trunk",
+        "rev": "dddddddddddddddddddddddddddddddddddddddd",
+        "type": "git",
+        "url": "https://github.com/caniko/harbor-rs.git"
+      },
+      "original": {
+        "ref": "trunk",
+        "type": "git",
+        "url": "https://github.com/caniko/harbor-rs.git"
+      }
+    },
+    "harbor-rs_5": {
+      "inputs": {
+        "harbor-meta": "harbor-meta_3"
+      },
+      "locked": {
+        "lastModified": 1788000000,
+        "narHash": "sha256-hrs5=",
+        "ref": "trunk",
+        "rev": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "type": "git",
+        "url": "https://github.com/caniko/harbor-rs.git"
+      },
+      "original": {
+        "ref": "trunk",
+        "type": "git",
+        "url": "https://github.com/caniko/harbor-rs.git"
+      }
+    },
+    "nixpkgs": {
+      "locked": {
+        "lastModified": 1792700000,
+        "narHash": "sha256-nixpkgs=",
+        "owner": "NixOS",
+        "repo": "nixpkgs",
+        "rev": "9999999999999999999999999999999999999999",
+        "type": "github"
+      },
+      "original": {
+        "owner": "NixOS",
+        "repo": "nixpkgs",
+        "type": "github"
+      }
+    },
+    "root": {
+      "inputs": {
+        "framework-b": "framework-b",
+        "harbor-rs": "harbor-rs",
+        "nixpkgs": [
+          "harbor-rs",
+          "nixpkgs"
+        ],
+        "service-a": "service-a",
+        "tool-c": "tool-c"
+      }
+    },
+    "service-a": {
+      "inputs": {
+        "harbor-rs": "harbor-rs_2"
+      },
+      "locked": {
+        "lastModified": 1791000000,
+        "narHash": "sha256-servicea=",
+        "owner": "example",
+        "repo": "service-a",
+        "rev": "1000000000000000000000000000000000000001",
+        "type": "github"
+      },
+      "original": {
+        "owner": "example",
+        "repo": "service-a",
+        "rev": "1000000000000000000000000000000000000001",
+        "type": "github"
+      }
+    },
+    "sub-lib": {
+      "inputs": {
+        "framework-b": "framework-b_2",
+        "harbor-rs": "harbor-rs_4"
+      },
+      "locked": {
+        "lastModified": 1789000000,
+        "narHash": "sha256-sublib=",
+        "owner": "example",
+        "repo": "sub-lib",
+        "rev": "4000000000000000000000000000000000000004",
+        "type": "github"
+      },
+      "original": {
+        "owner": "example",
+        "repo": "sub-lib",
+        "type": "github"
+      }
+    },
+    "tool-c": {
+      "inputs": {
+        "harbor-rs": [
+          "harbor-rs"
+        ],
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1792000000,
+        "narHash": "sha256-toolc=",
+        "owner": "example",
+        "repo": "tool-c",
+        "rev": "3000000000000000000000000000000000000003",
+        "type": "github"
+      },
+      "original": {
+        "owner": "example",
+        "repo": "tool-c",
+        "rev": "3000000000000000000000000000000000000003",
+        "type": "github"
+      }
+    }
+  },
+  "root": "root",
+  "version": 7
+}

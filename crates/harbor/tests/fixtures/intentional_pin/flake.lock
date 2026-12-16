@@ -1,0 +1,321 @@
+{
+  "nodes": {
+    "ci-runner": {
+      "inputs": {
+        "harbor-rs": "harbor-rs_ci"
+      },
+      "locked": {
+        "lastModified": 1790000000,
+        "narHash": "sha256-cirunner=",
+        "owner": "example",
+        "repo": "ci-runner",
+        "rev": "5000000000000000000000000000000000000005",
+        "type": "github"
+      },
+      "original": {
+        "owner": "example",
+        "repo": "ci-runner",
+        "rev": "5000000000000000000000000000000000000005",
+        "type": "github"
+      }
+    },
+    "docs-archive": {
+      "inputs": {
+        "legacy-lib": "legacy-lib"
+      },
+      "locked": {
+        "lastModified": 1789000000,
+        "narHash": "sha256-docs=",
+        "owner": "example",
+        "repo": "docs-archive",
+        "rev": "6000000000000000000000000000000000000006",
+        "type": "github"
+      },
+      "original": {
+        "owner": "example",
+        "repo": "docs-archive",
+        "rev": "6000000000000000000000000000000000000006",
+        "type": "github"
+      }
+    },
+    "feature-plugin": {
+      "inputs": {
+        "harbor-rs": "harbor-rs_feat"
+      },
+      "locked": {
+        "lastModified": 1792000000,
+        "narHash": "sha256-feat=",
+        "owner": "example",
+        "repo": "feature-plugin",
+        "rev": "8000000000000000000000000000000000000008",
+        "type": "github"
+      },
+      "original": {
+        "owner": "example",
+        "repo": "feature-plugin",
+        "rev": "8000000000000000000000000000000000000008",
+        "type": "github"
+      }
+    },
+    "harbor-meta": {
+      "locked": {
+        "lastModified": 1792700000,
+        "narHash": "sha256-hm-root=",
+        "owner": "caniko",
+        "repo": "harbor-meta",
+        "rev": "1111111111111111111111111111111111111111",
+        "type": "github"
+      },
+      "original": {
+        "owner": "caniko",
+        "repo": "harbor-meta",
+        "rev": "1111111111111111111111111111111111111111",
+        "type": "github"
+      }
+    },
+    "harbor-meta_override": {
+      "locked": {
+        "lastModified": 1792500000,
+        "narHash": "sha256-hm-ovr=",
+        "ref": "trunk",
+        "rev": "2222222222222222222222222222222222222222",
+        "type": "git",
+        "url": "https://github.com/caniko/harbor-meta.git"
+      },
+      "original": {
+        "ref": "trunk",
+        "rev": "2222222222222222222222222222222222222222",
+        "type": "git",
+        "url": "https://github.com/caniko/harbor-meta.git"
+      }
+    },
+    "harbor-rs": {
+      "inputs": {
+        "harbor-meta": "harbor-meta_override"
+      },
+      "locked": {
+        "lastModified": 1792775513,
+        "narHash": "sha256-hrs-root=",
+        "owner": "caniko",
+        "repo": "harbor-rs",
+        "rev": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "type": "github"
+      },
+      "original": {
+        "owner": "caniko",
+        "repo": "harbor-rs",
+        "rev": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "type": "github"
+      }
+    },
+    "harbor-rs_ci": {
+      "inputs": {
+        "harbor-meta": "harbor-meta"
+      },
+      "locked": {
+        "lastModified": 1791000000,
+        "narHash": "sha256-hrs-ci=",
+        "owner": "caniko",
+        "repo": "harbor-rs",
+        "rev": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "type": "github"
+      },
+      "original": {
+        "owner": "caniko",
+        "repo": "harbor-rs",
+        "type": "github"
+      }
+    },
+    "harbor-rs_feat": {
+      "inputs": {
+        "harbor-meta": "harbor-meta"
+      },
+      "locked": {
+        "lastModified": 1792200000,
+        "narHash": "sha256-hrs-feat=",
+        "ref": "feat/scoped-runtime",
+        "rev": "4444444444444444444444444444444444444444",
+        "type": "git",
+        "url": "https://github.com/caniko/harbor-rs.git"
+      },
+      "original": {
+        "ref": "feat/scoped-runtime",
+        "rev": "4444444444444444444444444444444444444444",
+        "type": "git",
+        "url": "https://github.com/caniko/harbor-rs.git"
+      }
+    },
+    "harbor-rs_helper": {
+      "inputs": {
+        "harbor-meta": "harbor-meta"
+      },
+      "locked": {
+        "lastModified": 1791500000,
+        "narHash": "sha256-hrs-helper=",
+        "owner": "caniko",
+        "repo": "harbor-rs",
+        "rev": "cccccccccccccccccccccccccccccccccccccccc",
+        "type": "github"
+      },
+      "original": {
+        "owner": "caniko",
+        "repo": "harbor-rs",
+        "type": "github"
+      }
+    },
+    "harbor-rs_legacy_root": {
+      "inputs": {
+        "harbor-meta": "harbor-meta"
+      },
+      "locked": {
+        "lastModified": 1785000000,
+        "narHash": "sha256-hrs-legacy=",
+        "owner": "caniko",
+        "repo": "harbor-rs",
+        "rev": "0000000000000000000000000000000000000000",
+        "type": "github"
+      },
+      "original": {
+        "owner": "caniko",
+        "repo": "harbor-rs",
+        "rev": "0000000000000000000000000000000000000000",
+        "type": "github"
+      }
+    },
+    "harbor-rs_old_era": {
+      "inputs": {
+        "meta-harbor": "meta-harbor"
+      },
+      "locked": {
+        "lastModified": 1787000000,
+        "narHash": "sha256-hrs-old=",
+        "ref": "trunk",
+        "rev": "3333333333333333333333333333333333333333",
+        "type": "git",
+        "url": "https://github.com/caniko/harbor-rs.git"
+      },
+      "original": {
+        "ref": "trunk",
+        "rev": "3333333333333333333333333333333333333333",
+        "type": "git",
+        "url": "https://github.com/caniko/harbor-rs.git"
+      }
+    },
+    "helper-pkg": {
+      "inputs": {
+        "harbor-rs": "harbor-rs_helper"
+      },
+      "locked": {
+        "lastModified": 1791500000,
+        "narHash": "sha256-helper=",
+        "owner": "example",
+        "repo": "helper-pkg",
+        "rev": "9000000000000000000000000000000000000009",
+        "type": "github"
+      },
+      "original": {
+        "owner": "example",
+        "repo": "helper-pkg",
+        "rev": "9000000000000000000000000000000000000009",
+        "type": "github"
+      }
+    },
+    "legacy-app": {
+      "inputs": {
+        "rs-harbor": "rs-harbor_1",
+        "rs-harbor-alt": "rs-harbor_2"
+      },
+      "locked": {
+        "lastModified": 1784000000,
+        "narHash": "sha256-legacyapp=",
+        "owner": "example",
+        "repo": "legacy-app",
+        "rev": "7000000000000000000000000000000000000007",
+        "type": "github"
+      },
+      "original": {
+        "owner": "example",
+        "repo": "legacy-app",
+        "rev": "7000000000000000000000000000000000000007",
+        "type": "github"
+      }
+    },
+    "legacy-lib": {
+      "inputs": {
+        "rs-harbor": "harbor-rs_old_era"
+      },
+      "locked": {
+        "lastModified": 1787000000,
+        "narHash": "sha256-legacylib=",
+        "owner": "example",
+        "repo": "legacy-lib",
+        "rev": "6100000000000000000000000000000000000061",
+        "type": "github"
+      },
+      "original": {
+        "owner": "example",
+        "repo": "legacy-lib",
+        "type": "github"
+      }
+    },
+    "meta-harbor": {
+      "locked": {
+        "lastModified": 1784000000,
+        "narHash": "sha256-mh=",
+        "ref": "trunk",
+        "rev": "5555555555555555555555555555555555555555",
+        "type": "git",
+        "url": "https://codeberg.org/caniko/meta-harbor.git"
+      },
+      "original": {
+        "ref": "trunk",
+        "type": "git",
+        "url": "https://codeberg.org/caniko/meta-harbor.git"
+      }
+    },
+    "root": {
+      "inputs": {
+        "ci-runner": "ci-runner",
+        "docs-archive": "docs-archive",
+        "feature-plugin": "feature-plugin",
+        "harbor-meta": "harbor-meta",
+        "harbor-rs": "harbor-rs",
+        "harbor-rs-legacy": "harbor-rs_legacy_root",
+        "helper-pkg": "helper-pkg",
+        "legacy-app": "legacy-app"
+      }
+    },
+    "rs-harbor_1": {
+      "locked": {
+        "lastModified": 1784500000,
+        "narHash": "sha256-rsh1=",
+        "ref": "trunk",
+        "rev": "6666666666666666666666666666666666666666",
+        "type": "git",
+        "url": "https://codeberg.org/caniko/rs-harbor.git"
+      },
+      "original": {
+        "ref": "trunk",
+        "type": "git",
+        "url": "https://codeberg.org/caniko/rs-harbor.git"
+      }
+    },
+    "rs-harbor_2": {
+      "locked": {
+        "lastModified": 1784000000,
+        "narHash": "sha256-rsh2=",
+        "ref": "trunk",
+        "rev": "7777777777777777777777777777777777777777",
+        "type": "git",
+        "url": "https://codeberg.org/caniko/rs-harbor.git"
+      },
+      "original": {
+        "ref": "trunk",
+        "type": "git",
+        "url": "https://codeberg.org/caniko/rs-harbor.git"
+      }
+    }
+  },
+  "root": "root",
+  "version": 7
+}

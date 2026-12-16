@@ -2,11 +2,31 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use anyhow::{Context, Result};
-use clap::{Parser, Subcommand};
+use clap::{Parser, Subcommand, ValueEnum};
 use harbor_cli::align::{AlignReport, align_locks};
 use harbor_cli::bump::{BumpOptions, BumpReport, bump};
+use harbor_cli::lock_graph::{
+    AnalyzeOptions, analyze_lock_file, format_human, resolve_target_paths,
+};
 use harbor_cli::mcp;
+use harbor_cli::qualify::{QualifyMode, QualifyOptions, default_nix_system, qualify_report};
 
+#[derive(Clone, Copy, Debug, ValueEnum)]
+enum CliQualifyMode {
+    /// Evaluate packages/checks/devShells drvPaths and run `nix flake check --no-build`
+    Eval,
+    /// Evaluate drvPaths and run full `nix flake check` (builds checks)
+    Check,
+}
+
+impl From<CliQualifyMode> for QualifyMode {
+    fn from(value: CliQualifyMode) -> Self {
+        match value {
+            CliQualifyMode::Eval => Self::Eval,
+            CliQualifyMode::Check => Self::Check,
+        }
+    }
+}
 #[derive(Parser)]
 #[command(name = "harbor", version, about = "Harbor superproject maintenance")]
 struct Cli {
@@ -27,6 +47,45 @@ enum Command {
         /// Root inputs to align (default: every shared input)
         #[arg(value_name = "INPUT")]
         inputs: Vec<String>,
+    },
+    /// Diagnose Harbor input divergence in a consumer flake.lock
+    LockGraph {
+        /// Consumer checkout directory or path to flake.lock (default: .)
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// Explicit consumer flake.nix path (default: sibling flake.nix if present)
+        #[arg(long)]
+        flake: Option<PathBuf>,
+        /// Ignore sibling flake.nix even when present
+        #[arg(long)]
+        no_flake: bool,
+        /// Filter report to specific Harbor component repo name(s)
+        #[arg(long = "component", value_name = "NAME")]
+        components: Vec<String>,
+        /// Only include divergent components in the components list
+        #[arg(long)]
+        only_divergent: bool,
+        /// Also generate suggestions for likely intentional isolations
+        #[arg(long)]
+        include_intentional: bool,
+        /// Print one stable JSON object suitable for Canix fleet aggregation
+        #[arg(long)]
+        json: bool,
+        /// Exit non-zero if accidental divergence exists (or if --qualify fails)
+        #[arg(long)]
+        check: bool,
+        /// Non-destructively test proposed alignment in an isolated temporary copy
+        #[arg(long)]
+        qualify: bool,
+        /// Qualification depth when --qualify is enabled
+        #[arg(long, value_enum, default_value_t = CliQualifyMode::Eval)]
+        qualify_mode: CliQualifyMode,
+        /// Target Nix system for qualification (default: host system)
+        #[arg(long)]
+        system: Option<String>,
+        /// Restrict qualification eval to specific output(s), e.g. packages.default
+        #[arg(long = "attr", value_name = "CATEGORY.NAME")]
+        attrs: Vec<String>,
     },
     /// Move a root flake input to a new revision
     Bump {
@@ -82,6 +141,33 @@ fn run() -> Result<ExitCode> {
             root,
             inputs,
         } => align_command(check, root, &inputs),
+        Command::LockGraph {
+            path,
+            flake,
+            no_flake,
+            components,
+            only_divergent,
+            include_intentional,
+            json,
+            check,
+            qualify,
+            qualify_mode,
+            system,
+            attrs,
+        } => lock_graph_command(LockGraphCliArgs {
+            path,
+            flake,
+            no_flake,
+            components,
+            only_divergent,
+            include_intentional,
+            json,
+            check,
+            qualify,
+            qualify_mode: qualify_mode.into(),
+            system,
+            attrs,
+        }),
         Command::Bump {
             input,
             rev,
@@ -125,6 +211,64 @@ fn align_command(check: bool, root: Option<PathBuf>, inputs: &[String]) -> Resul
     print_align(&report);
     if check && !report.is_clean() {
         return Ok(ExitCode::from(1));
+    }
+    Ok(ExitCode::SUCCESS)
+}
+#[allow(clippy::struct_excessive_bools)]
+struct LockGraphCliArgs {
+    path: PathBuf,
+    flake: Option<PathBuf>,
+    no_flake: bool,
+    components: Vec<String>,
+    only_divergent: bool,
+    include_intentional: bool,
+    json: bool,
+    check: bool,
+    qualify: bool,
+    qualify_mode: QualifyMode,
+    system: Option<String>,
+    attrs: Vec<String>,
+}
+
+fn lock_graph_command(args: LockGraphCliArgs) -> Result<ExitCode> {
+    let (lock_path, flake_path) =
+        resolve_target_paths(&args.path, args.flake.as_deref(), args.no_flake)?;
+    let options = AnalyzeOptions {
+        lock_path: lock_path.clone(),
+        flake_path,
+        components: args.components,
+        only_divergent: args.only_divergent,
+        include_intentional: args.include_intentional,
+    };
+    let mut report = analyze_lock_file(&options)?;
+
+    if args.qualify {
+        let consumer_dir = lock_path
+            .parent()
+            .map_or_else(|| PathBuf::from("."), PathBuf::from);
+        let qualify_opts = QualifyOptions {
+            consumer_dir,
+            mode: args.qualify_mode,
+            system: args.system.unwrap_or_else(default_nix_system),
+            attrs: args.attrs,
+        };
+        report.qualification = Some(qualify_report(&report, &qualify_opts)?);
+    }
+
+    if args.json {
+        println!("{}", serde_json::to_string_pretty(&report)?);
+    } else {
+        print!("{}", format_human(&report));
+    }
+
+    if args.check {
+        if let Some(qual) = &report.qualification {
+            if !qual.safe_to_recommend {
+                return Ok(ExitCode::from(1));
+            }
+        } else if report.summary.accidental_divergences > 0 {
+            return Ok(ExitCode::from(1));
+        }
     }
     Ok(ExitCode::SUCCESS)
 }
