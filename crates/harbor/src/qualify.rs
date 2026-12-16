@@ -464,10 +464,22 @@ pub fn qualify_report_with_runner<R: NixRunner>(
         ));
     }
 
-    let (status, safe_to_recommend) = if !comparison.regressed.is_empty() || !flake_check.ok {
-        notes.push(
-            "Alignment introduced evaluation or check failures; NOT safe to recommend.".to_owned(),
-        );
+    let (status, safe_to_recommend) = if !comparison.regressed.is_empty()
+        || !comparison.removed.is_empty()
+        || !flake_check.ok
+    {
+        if !comparison.removed.is_empty() {
+            notes.push(format!(
+                "Alignment removed {} previously evaluated output(s); NOT safe to recommend.",
+                comparison.removed.len()
+            ));
+        }
+        if !comparison.regressed.is_empty() || !flake_check.ok {
+            notes.push(
+                "Alignment introduced evaluation or check failures; NOT safe to recommend."
+                    .to_owned(),
+            );
+        }
         ("check_failed".to_owned(), false)
     } else if !unexpected_root_changes.is_empty() {
         ("unexpected_root_drift".to_owned(), false)

@@ -1382,3 +1382,133 @@ fn qualification_respects_requested_component_scope_for_remaining_drift() {
     assert_eq!(qual.after_component_revisions.get("harbor-rs"), Some(&1));
     assert!(!qual.after_component_revisions.contains_key("harbor-py"));
 }
+
+#[test]
+fn qualification_rejects_removed_baseline_outputs_even_in_check_mode() {
+    let consumer = copy_fixture_to_temp("diamond_divergence");
+    let (lock_path, flake_path) = resolve_target_paths(consumer.path(), None, false).unwrap();
+    let report = analyze_lock_file(&AnalyzeOptions {
+        lock_path,
+        flake_path,
+        components: Vec::new(),
+        only_divergent: false,
+        include_intentional: false,
+    })
+    .unwrap();
+    let clean_lock =
+        fs::read_to_string(fixture_dir("clean_single_rev").join("flake.lock")).unwrap();
+    let runner = MockNixRunner {
+        lock_ok: true,
+        aligned_lock_json: Some(clean_lock),
+        eval_calls: AtomicUsize::new(0),
+        before_outputs: single_output("/nix/store/old-app.drv", true),
+        after_outputs: BTreeMap::new(),
+        check_ok: true,
+    };
+    let qual = qualify_report_with_runner(
+        &report,
+        &QualifyOptions {
+            consumer_dir: consumer.path().to_path_buf(),
+            mode: QualifyMode::Check,
+            system: "x86_64-linux".to_owned(),
+            attrs: Vec::new(),
+            components: Vec::new(),
+        },
+        &runner,
+    )
+    .unwrap();
+    assert_eq!(qual.status, "check_failed");
+    assert!(!qual.safe_to_recommend);
+    assert_eq!(qual.outputs.removed.len(), 1);
+    assert_eq!(qual.outputs.removed[0].attr, "packages.default");
+}
+
+#[test]
+fn explicit_transitive_original_rev_pin_is_classified_as_intentional_isolation() {
+    let temp = TempDir::new().unwrap();
+    let lock = serde_json::json!({
+        "nodes": {
+            "root": {
+                "inputs": {
+                    "harbor-rs": "harbor-rs-canon",
+                    "pinned-dep": "pinned-dep-node"
+                }
+            },
+            "harbor-rs-canon": {
+                "locked": {
+                    "type": "github",
+                    "owner": "caniko",
+                    "repo": "harbor-rs",
+                    "rev": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                    "lastModified": 2000
+                },
+                "original": {
+                    "type": "github",
+                    "owner": "caniko",
+                    "repo": "harbor-rs"
+                }
+            },
+            "pinned-dep-node": {
+                "inputs": { "harbor-rs": "harbor-rs-pinned" },
+                "locked": {
+                    "type": "github",
+                    "owner": "caniko",
+                    "repo": "pinned-dep",
+                    "rev": "1111111111111111111111111111111111111111"
+                }
+            },
+            "harbor-rs-pinned": {
+                "locked": {
+                    "type": "github",
+                    "owner": "caniko",
+                    "repo": "harbor-rs",
+                    "rev": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                    "lastModified": 1000
+                },
+                "original": {
+                    "type": "github",
+                    "owner": "caniko",
+                    "repo": "harbor-rs",
+                    "rev": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+                }
+            }
+        },
+        "root": "root",
+        "version": 7
+    });
+    let lock_path = temp.path().join("flake.lock");
+    fs::write(&lock_path, serde_json::to_string_pretty(&lock).unwrap()).unwrap();
+
+    let default_report = analyze_lock_file(&AnalyzeOptions {
+        lock_path: lock_path.clone(),
+        flake_path: None,
+        components: Vec::new(),
+        only_divergent: false,
+        include_intentional: false,
+    })
+    .unwrap();
+    assert_eq!(default_report.summary.accidental_divergences, 0);
+    assert_eq!(default_report.summary.intentional_isolations, 1);
+    assert!(default_report.suggestions.is_empty());
+    assert_eq!(default_report.skipped_intentional.len(), 1);
+    assert!(
+        default_report.skipped_intentional[0]
+            .reasons
+            .iter()
+            .any(|r| r.code == "explicit_rev_pin")
+    );
+
+    let opt_in_report = analyze_lock_file(&AnalyzeOptions {
+        lock_path,
+        flake_path: None,
+        components: Vec::new(),
+        only_divergent: false,
+        include_intentional: true,
+    })
+    .unwrap();
+    assert_eq!(opt_in_report.suggestions.len(), 1);
+    assert_eq!(
+        opt_in_report.suggestions[0].path_display,
+        "pinned-dep/harbor-rs"
+    );
+}

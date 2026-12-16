@@ -1259,6 +1259,18 @@ fn classify_divergence(
         });
     }
 
+    // 8. Explicit commit revision pin (`original.rev` set in flake.lock).
+    if occ.original_rev_pinned {
+        intentional_reasons.push(ClassificationReason {
+            code: "explicit_rev_pin".to_owned(),
+            detail: format!(
+                "`{}` explicitly pins revision `{}` in its original flake input specification",
+                occ.path_display,
+                short_rev(&occ.rev)
+            ),
+        });
+    }
+
     if !intentional_reasons.is_empty() {
         return (Classification::IntentionalIsolation, intentional_reasons);
     }
