@@ -1030,6 +1030,6 @@ mod tests {
 "#;
         let info = FlakeNixInfo::parse(flake);
         let fleetix = info.spec_for(&["fleetix".to_owned()]).unwrap();
-        assert!(fleetix.comments.is_empty());
+        assert_eq!(fleetix.comments, Vec::<String>::new());
     }
 }

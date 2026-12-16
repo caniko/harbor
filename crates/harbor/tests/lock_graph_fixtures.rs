@@ -361,7 +361,7 @@ fn qualification_passes_without_drv_change_and_leaves_consumer_untouched() {
     assert_eq!(qual.status, "passed_no_drv_change");
     assert!(qual.safe_to_recommend);
     assert_eq!(qual.outputs.unchanged, 1);
-    assert!(qual.outputs.changed.is_empty());
+    assert_eq!(qual.outputs.changed, Vec::new());
     assert_eq!(qual.before_component_revisions.get("harbor-rs"), Some(&5));
     assert_eq!(qual.after_component_revisions.get("harbor-rs"), Some(&1));
 
