@@ -15,6 +15,7 @@ use harbor_cli::qualify::{
     CommandOutcome, EvaluatedOutput, NixRunner, QualifyMode, QualifyOptions,
     qualify_report_with_runner,
 };
+use tempfile::TempDir;
 
 fn fixture_dir(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -472,4 +473,314 @@ fn qualification_rejects_eval_regression_and_flake_check_failure() {
     assert!(!qual.safe_to_recommend);
     assert_eq!(qual.outputs.regressed.len(), 1);
     assert!(!qual.flake_check.ok);
+}
+
+#[test]
+fn diamond_shared_node_traverses_both_incoming_paths() {
+    let temp = TempDir::new().unwrap();
+    let lock = serde_json::json!({
+        "nodes": {
+            "root": {
+                "inputs": {
+                    "harbor-rs": "harbor-rs-canon",
+                    "a": "dep-a",
+                    "b": "dep-b"
+                }
+            },
+            "harbor-rs-canon": {
+                "locked": {
+                    "type": "github",
+                    "owner": "caniko",
+                    "repo": "harbor-rs",
+                    "rev": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                    "lastModified": 2000
+                }
+            },
+            "dep-a": {
+                "inputs": { "shared": "shared-node" },
+                "locked": { "type": "github", "owner": "caniko", "repo": "dep-a", "rev": "1111111111111111111111111111111111111111" }
+            },
+            "dep-b": {
+                "inputs": { "shared": "shared-node" },
+                "locked": { "type": "github", "owner": "caniko", "repo": "dep-b", "rev": "2222222222222222222222222222222222222222" }
+            },
+            "shared-node": {
+                "inputs": { "harbor-rs": "harbor-rs-old" },
+                "locked": { "type": "github", "owner": "caniko", "repo": "shared", "rev": "3333333333333333333333333333333333333333" }
+            },
+            "harbor-rs-old": {
+                "locked": {
+                    "type": "github",
+                    "owner": "caniko",
+                    "repo": "harbor-rs",
+                    "rev": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                    "lastModified": 1000
+                }
+            }
+        },
+        "root": "root",
+        "version": 7
+    });
+    let lock_path = temp.path().join("flake.lock");
+    fs::write(&lock_path, serde_json::to_string_pretty(&lock).unwrap()).unwrap();
+    let report = analyze_lock_file(&AnalyzeOptions {
+        lock_path,
+        flake_path: None,
+        components: Vec::new(),
+        only_divergent: false,
+        include_intentional: false,
+    })
+    .unwrap();
+
+    let paths: Vec<&str> = report
+        .suggestions
+        .iter()
+        .map(|s| s.path_display.as_str())
+        .collect();
+    assert_eq!(paths, vec!["a/shared/harbor-rs", "b/shared/harbor-rs"]);
+}
+
+#[test]
+fn combined_proposed_follows_prevents_mutual_cycle() {
+    let temp = TempDir::new().unwrap();
+    // Newer harbor-rs lives under b/harbor-rs, while newer harbor-meta lives under
+    // a/harbor-rs/harbor-meta. Aligning a/harbor-rs -> b/harbor-rs AND
+    // b/harbor-rs/harbor-meta -> a/harbor-rs/harbor-meta would form a mutual cycle.
+    let lock = serde_json::json!({
+        "nodes": {
+            "root": {
+                "inputs": {
+                    "a": "dep-a",
+                    "b": "dep-b"
+                }
+            },
+            "dep-a": {
+                "inputs": { "harbor-rs": "harbor-rs-old" },
+                "locked": { "type": "github", "owner": "caniko", "repo": "dep-a", "rev": "1111111111111111111111111111111111111111" }
+            },
+            "dep-b": {
+                "inputs": { "harbor-rs": "harbor-rs-new" },
+                "locked": { "type": "github", "owner": "caniko", "repo": "dep-b", "rev": "2222222222222222222222222222222222222222" }
+            },
+            "harbor-rs-old": {
+                "inputs": { "harbor-meta": "harbor-meta-new" },
+                "locked": {
+                    "type": "github",
+                    "owner": "caniko",
+                    "repo": "harbor-rs",
+                    "rev": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                    "lastModified": 1000
+                }
+            },
+            "harbor-rs-new": {
+                "inputs": { "harbor-meta": "harbor-meta-old" },
+                "locked": {
+                    "type": "github",
+                    "owner": "caniko",
+                    "repo": "harbor-rs",
+                    "rev": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                    "lastModified": 2000
+                }
+            },
+            "harbor-meta-new": {
+                "locked": {
+                    "type": "github",
+                    "owner": "caniko",
+                    "repo": "harbor-meta",
+                    "rev": "cccccccccccccccccccccccccccccccccccccccc",
+                    "lastModified": 2000
+                }
+            },
+            "harbor-meta-old": {
+                "locked": {
+                    "type": "github",
+                    "owner": "caniko",
+                    "repo": "harbor-meta",
+                    "rev": "dddddddddddddddddddddddddddddddddddddddd",
+                    "lastModified": 1000
+                }
+            }
+        },
+        "root": "root",
+        "version": 7
+    });
+    let lock_path = temp.path().join("flake.lock");
+    fs::write(&lock_path, serde_json::to_string_pretty(&lock).unwrap()).unwrap();
+    let report = analyze_lock_file(&AnalyzeOptions {
+        lock_path,
+        flake_path: None,
+        components: Vec::new(),
+        only_divergent: false,
+        include_intentional: false,
+    })
+    .unwrap();
+
+    let has_a_rs = report
+        .suggestions
+        .iter()
+        .any(|s| s.path_display == "a/harbor-rs" && s.follow_target == "b/harbor-rs");
+    let has_b_meta = report.suggestions.iter().any(|s| {
+        s.path_display == "b/harbor-rs/harbor-meta" && s.follow_target == "a/harbor-rs/harbor-meta"
+    });
+    assert!(
+        has_a_rs,
+        "expected outer suggestion a/harbor-rs -> b/harbor-rs"
+    );
+    assert!(
+        !has_b_meta,
+        "must not emit mutually cyclic suggestion b/harbor-rs/harbor-meta -> a/harbor-rs/harbor-meta"
+    );
+}
+
+#[test]
+fn qualification_flags_incompatible_suggestions_as_unsafe() {
+    let consumer = copy_fixture_to_temp("diamond_divergence");
+    // Rewrite flake.nix so none of the divergent root inputs are declared, making all
+    // suggestions incompatible with flake.nix.
+    fs::write(
+        consumer.path().join("flake.nix"),
+        "{\n  inputs.harbor-rs.url = \"github:caniko/harbor-rs\";\n  outputs = _: {};\n}\n",
+    )
+    .unwrap();
+    let (lock_path, flake_path) = resolve_target_paths(consumer.path(), None, false).unwrap();
+    let report = analyze_lock_file(&AnalyzeOptions {
+        lock_path,
+        flake_path,
+        components: Vec::new(),
+        only_divergent: false,
+        include_intentional: false,
+    })
+    .unwrap();
+    assert!(report.summary.accidental_divergences > 0);
+
+    let runner = MockNixRunner {
+        lock_ok: true,
+        aligned_lock_json: None,
+        eval_calls: AtomicUsize::new(0),
+        before_outputs: single_output("/nix/store/app.drv", true),
+        after_outputs: single_output("/nix/store/app.drv", true),
+        check_ok: true,
+    };
+    let qual = qualify_report_with_runner(
+        &report,
+        &QualifyOptions {
+            consumer_dir: consumer.path().to_path_buf(),
+            mode: QualifyMode::Eval,
+            system: "x86_64-linux".to_owned(),
+            attrs: Vec::new(),
+        },
+        &runner,
+    )
+    .unwrap();
+    assert_eq!(qual.status, "unqualified_incompatible_suggestions");
+    assert!(!qual.safe_to_recommend);
+    assert!(!qual.flake_check.ok);
+}
+
+fn alias_root_drift_locks() -> (serde_json::Value, serde_json::Value) {
+    let before = serde_json::json!({
+        "nodes": {
+            "root": {
+                "inputs": {
+                    "harbor-rs": "harbor-rs-canon",
+                    "service": "service-node",
+                    "nixpkgs": ["service", "harbor-rs", "nixpkgs"]
+                }
+            },
+            "harbor-rs-canon": {
+                "inputs": { "nixpkgs": "nixpkgs-new" },
+                "locked": { "type": "github", "owner": "caniko", "repo": "harbor-rs", "rev": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "lastModified": 2000 }
+            },
+            "service-node": {
+                "inputs": { "harbor-rs": "harbor-rs-old" },
+                "locked": { "type": "github", "owner": "caniko", "repo": "service", "rev": "1111111111111111111111111111111111111111" }
+            },
+            "harbor-rs-old": {
+                "inputs": { "nixpkgs": "nixpkgs-old" },
+                "locked": { "type": "github", "owner": "caniko", "repo": "harbor-rs", "rev": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "lastModified": 1000 }
+            },
+            "nixpkgs-old": { "locked": { "type": "github", "owner": "NixOS", "repo": "nixpkgs", "rev": "1111000011110000111100001111000011110000" } },
+            "nixpkgs-new": { "locked": { "type": "github", "owner": "NixOS", "repo": "nixpkgs", "rev": "2222000022220000222200002222000022220000" } }
+        },
+        "root": "root",
+        "version": 7
+    });
+    let after = serde_json::json!({
+        "nodes": {
+            "root": {
+                "inputs": {
+                    "harbor-rs": "harbor-rs-canon",
+                    "service": "service-node",
+                    "nixpkgs": ["service", "harbor-rs", "nixpkgs"]
+                }
+            },
+            "harbor-rs-canon": {
+                "inputs": { "nixpkgs": "nixpkgs-new" },
+                "locked": { "type": "github", "owner": "caniko", "repo": "harbor-rs", "rev": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "lastModified": 2000 }
+            },
+            "service-node": {
+                "inputs": { "harbor-rs": ["harbor-rs"] },
+                "locked": { "type": "github", "owner": "caniko", "repo": "service", "rev": "1111111111111111111111111111111111111111" }
+            },
+            "nixpkgs-new": { "locked": { "type": "github", "owner": "NixOS", "repo": "nixpkgs", "rev": "2222000022220000222200002222000022220000" } }
+        },
+        "root": "root",
+        "version": 7
+    });
+    (before, after)
+}
+
+#[test]
+fn qualification_detects_unexpected_root_drift_through_follows_alias() {
+    let temp = TempDir::new().unwrap();
+    let flake_nix = r#"{
+  inputs = {
+    harbor-rs.url = "github:caniko/harbor-rs";
+    service.url = "github:caniko/service";
+    nixpkgs.follows = "service/harbor-rs/nixpkgs";
+  };
+  outputs = _: {};
+}
+"#;
+    let (before_lock, after_lock) = alias_root_drift_locks();
+    fs::write(temp.path().join("flake.nix"), flake_nix).unwrap();
+    fs::write(
+        temp.path().join("flake.lock"),
+        serde_json::to_string_pretty(&before_lock).unwrap(),
+    )
+    .unwrap();
+
+    let (lock_path, flake_path) = resolve_target_paths(temp.path(), None, false).unwrap();
+    let report = analyze_lock_file(&AnalyzeOptions {
+        lock_path,
+        flake_path,
+        components: Vec::new(),
+        only_divergent: false,
+        include_intentional: false,
+    })
+    .unwrap();
+
+    let runner = MockNixRunner {
+        lock_ok: true,
+        aligned_lock_json: Some(serde_json::to_string_pretty(&after_lock).unwrap()),
+        eval_calls: AtomicUsize::new(0),
+        before_outputs: single_output("/nix/store/old-app.drv", true),
+        after_outputs: single_output("/nix/store/new-app.drv", true),
+        check_ok: true,
+    };
+    let qual = qualify_report_with_runner(
+        &report,
+        &QualifyOptions {
+            consumer_dir: temp.path().to_path_buf(),
+            mode: QualifyMode::Check,
+            system: "x86_64-linux".to_owned(),
+            attrs: Vec::new(),
+        },
+        &runner,
+    )
+    .unwrap();
+    assert_eq!(qual.status, "unexpected_root_drift");
+    assert!(!qual.safe_to_recommend);
+    assert_eq!(qual.unexpected_root_changes.len(), 1);
+    assert_eq!(qual.unexpected_root_changes[0].input, "nixpkgs");
 }

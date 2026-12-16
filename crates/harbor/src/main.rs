@@ -245,6 +245,7 @@ fn lock_graph_command(args: LockGraphCliArgs) -> Result<ExitCode> {
     if args.qualify {
         let consumer_dir = lock_path
             .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
             .map_or_else(|| PathBuf::from("."), PathBuf::from);
         let qualify_opts = QualifyOptions {
             consumer_dir,

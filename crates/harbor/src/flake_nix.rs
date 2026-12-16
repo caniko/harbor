@@ -208,8 +208,8 @@ impl FlakeNixInfo {
     }
 
     fn deepest_enclosing_block(&self, nix_path: &[String]) -> Option<(usize, &AttrBlock)> {
-        // Walk from the longest strict prefix down to `[]` (`inputs = { ... }`).
-        for prefix_len in (0..nix_path.len()).rev() {
+        // Walk from the target input's own block down to `[]` (`inputs = { ... }`).
+        for prefix_len in (0..=nix_path.len()).rev() {
             if let Some(block) = self.blocks.get(&nix_path[..prefix_len]) {
                 return Some((prefix_len, block));
             }
@@ -1031,5 +1031,36 @@ mod tests {
         let info = FlakeNixInfo::parse(flake);
         let fleetix = info.spec_for(&["fleetix".to_owned()]).unwrap();
         assert_eq!(fleetix.comments, Vec::<String>::new());
+    }
+
+    #[test]
+    fn places_follows_inside_existing_target_input_block() {
+        let flake = r#"
+{
+  inputs = {
+    harbor-rs.url = "github:caniko/harbor-rs";
+    service = {
+      url = "github:caniko/service";
+      inputs.harbor-rs = {
+        inputs.nixpkgs.follows = "nixpkgs";
+      };
+    };
+  };
+}
+"#;
+        let info = FlakeNixInfo::parse(flake);
+        let path = vec!["service".to_owned(), "harbor-rs".to_owned()];
+        let placement = info.plan_follows_placement(&path, "harbor-rs");
+        assert_eq!(placement.container, "inputs.service.inputs.harbor-rs");
+        assert_eq!(placement.snippet, "follows = \"harbor-rs\";");
+        let patched = info
+            .apply_follows(&[(path, "harbor-rs".to_owned())])
+            .unwrap();
+        assert!(
+            patched.contains(
+                "      inputs.harbor-rs = {\n        inputs.nixpkgs.follows = \"nixpkgs\";\n        follows = \"harbor-rs\";\n      };"
+            ),
+            "unexpected patch:\n{patched}"
+        );
     }
 }

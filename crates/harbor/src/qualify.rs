@@ -248,14 +248,28 @@ pub fn qualify_report_with_runner<R: NixRunner>(
         .collect();
 
     if applicable.is_empty() {
+        let unresolved_accidental = report.summary.accidental_divergences > 0;
+        let (status, safe_to_recommend, note) = if unresolved_accidental {
+            (
+                "unqualified_incompatible_suggestions",
+                false,
+                "Accidental divergences remain, but no automatic flake.nix-compatible follows suggestions could be applied without manual edits.",
+            )
+        } else {
+            (
+                "not_needed",
+                true,
+                "No compatible automatic follows suggestions to qualify.",
+            )
+        };
         return Ok(QualificationReport {
             mode: options.mode,
             system: options.system.clone(),
-            status: "not_needed".to_owned(),
-            safe_to_recommend: true,
+            status: status.to_owned(),
+            safe_to_recommend,
             applied_suggestions: Vec::new(),
             lock_update: CommandOutcome {
-                ok: true,
+                ok: !unresolved_accidental,
                 stderr: String::new(),
             },
             before_component_revisions: before_component_revisions.clone(),
@@ -265,10 +279,10 @@ pub fn qualify_report_with_runner<R: NixRunner>(
             flake_check: FlakeCheckOutcome {
                 ran: false,
                 no_build: options.mode == QualifyMode::Eval,
-                ok: true,
+                ok: !unresolved_accidental,
                 stderr: String::new(),
             },
-            notes: vec!["No compatible automatic follows suggestions to qualify.".to_owned()],
+            notes: vec![note.to_owned()],
         });
     }
 
@@ -496,11 +510,18 @@ fn root_input_pins(lock: &Value) -> BTreeMap<String, String> {
         return pins;
     };
     for (name, edge) in root_inputs {
-        let Some(node_key) = edge.as_str() else {
+        let resolved_key = if let Some(node_key) = edge.as_str() {
+            Some(node_key.to_owned())
+        } else if let Some(follows_arr) = edge.as_array() {
+            crate::lock_graph::resolve_follows_array(nodes, root_key, follows_arr)
+        } else {
+            None
+        };
+        let Some(node_key) = resolved_key else {
             continue;
         };
         let Some(locked) = nodes
-            .get(node_key)
+            .get(&node_key)
             .and_then(|n| n.get("locked"))
             .and_then(Value::as_object)
         else {

@@ -723,13 +723,15 @@ fn traverse_lock(nodes: &Map<String, Value>, root_key: &str) -> TraversedGraph {
         }
     }
 
-    // BFS over string-valued edges (owned lock entries).
-    let mut queue: VecDeque<(String, Vec<String>)> = VecDeque::new();
-    let mut visited_nodes: BTreeSet<String> = BTreeSet::new();
-    visited_nodes.insert(root_key.to_owned());
-    queue.push_back((root_key.to_owned(), Vec::new()));
+    // BFS over string-valued edges (owned lock entries), tracking active
+    // ancestors per traversal path so shared diamond nodes are visited through
+    // every incoming path without entering cycles.
+    let mut queue: VecDeque<(String, Vec<String>, BTreeSet<String>)> = VecDeque::new();
+    let mut root_ancestors = BTreeSet::new();
+    root_ancestors.insert(root_key.to_owned());
+    queue.push_back((root_key.to_owned(), Vec::new(), root_ancestors));
 
-    while let Some((current_key, current_path)) = queue.pop_front() {
+    while let Some((current_key, current_path, ancestors)) = queue.pop_front() {
         let Some(inputs) = nodes
             .get(&current_key)
             .and_then(|n| n.get("inputs"))
@@ -787,8 +789,10 @@ fn traverse_lock(nodes: &Map<String, Value>, root_key: &str) -> TraversedGraph {
                         });
                     }
 
-                    if visited_nodes.insert(target_key.to_owned()) {
-                        queue.push_back((target_key.to_owned(), next_path));
+                    if !ancestors.contains(target_key) && next_path.len() < 16 {
+                        let mut next_ancestors = ancestors.clone();
+                        next_ancestors.insert(target_key.to_owned());
+                        queue.push_back((target_key.to_owned(), next_path, next_ancestors));
                     }
                 }
             } else if let Some(follows_arr) = value.as_array()
@@ -810,7 +814,7 @@ fn traverse_lock(nodes: &Map<String, Value>, root_key: &str) -> TraversedGraph {
     }
 }
 
-fn resolve_follows_array(
+pub(crate) fn resolve_follows_array(
     nodes: &Map<String, Value>,
     root_key: &str,
     follows: &[Value],
@@ -1244,8 +1248,8 @@ fn build_minimal_suggestions(
     });
 
     let mut suggestions: Vec<FollowsSuggestion> = Vec::new();
+    let mut proposed_follows: BTreeMap<Vec<String>, Vec<String>> = BTreeMap::new();
     let mut subsumed_count = 0usize;
-
     for cand in candidates {
         // Direct root inputs cannot be fixed with `inputs.<x>.inputs.<y>.follows`.
         if cand.path.len() < 2 {
@@ -1262,10 +1266,16 @@ fn build_minimal_suggestions(
             continue;
         }
 
-        // Guard against self-follows and cycles.
+        // Guard against self-follows and cycles against the combined original + proposed follows graph.
         let target_segments: Vec<String> =
             cand.follow_target.split('/').map(str::to_owned).collect();
-        if would_create_cycle(&cand.path, &target_segments, nodes, root_key) {
+        if would_create_cycle(
+            &cand.path,
+            &target_segments,
+            nodes,
+            root_key,
+            &proposed_follows,
+        ) {
             continue;
         }
 
@@ -1304,6 +1314,7 @@ fn build_minimal_suggestions(
         };
 
         let nix_expr = format_full_follows_expr(&cand.path, &cand.follow_target);
+        proposed_follows.insert(cand.path.clone(), target_segments);
         suggestions.push(FollowsSuggestion {
             component: cand.component,
             path: cand.path,
@@ -1336,6 +1347,7 @@ fn would_create_cycle(
     target_path: &[String],
     nodes: &Map<String, Value>,
     root_key: &str,
+    proposed: &BTreeMap<Vec<String>, Vec<String>>,
 ) -> bool {
     if source_path == target_path
         || target_path.starts_with(source_path)
@@ -1344,13 +1356,52 @@ fn would_create_cycle(
         return true;
     }
 
-    // Walk any existing follows chain on the target's root prefix to confirm it
-    // doesn't route back through `source_path`.
+    let mut combined = proposed.clone();
+    combined.insert(source_path.to_vec(), target_path.to_vec());
+
+    // Verify that neither the candidate nor any previously accepted override
+    // resolves back onto itself or enters a follows cycle in the combined graph.
+    for (edge_source, edge_target) in &combined {
+        if path_creates_cycle(edge_source, edge_target, nodes, root_key, &combined) {
+            return true;
+        }
+    }
+
+    false
+}
+
+fn path_creates_cycle(
+    source_path: &[String],
+    target_path: &[String],
+    nodes: &Map<String, Value>,
+    root_key: &str,
+    combined_proposed: &BTreeMap<Vec<String>, Vec<String>>,
+) -> bool {
     let mut current_segments: Vec<String> = target_path.to_vec();
-    for _ in 0..16 {
+    let mut seen_paths: BTreeSet<Vec<String>> = BTreeSet::new();
+    seen_paths.insert(source_path.to_vec());
+    seen_paths.insert(current_segments.clone());
+
+    for _ in 0..32 {
         let mut cur_node = root_key.to_owned();
         let mut redirected = false;
         for idx in 0..current_segments.len() {
+            let prefix = &current_segments[..=idx];
+            if let Some(override_target) = combined_proposed.get(prefix) {
+                let mut next = override_target.clone();
+                next.extend_from_slice(&current_segments[idx + 1..]);
+                if next == source_path
+                    || next.starts_with(source_path)
+                    || source_path.starts_with(&next)
+                    || !seen_paths.insert(next.clone())
+                {
+                    return true;
+                }
+                current_segments = next;
+                redirected = true;
+                break;
+            }
+
             let Some(edge) = nodes
                 .get(&cur_node)
                 .and_then(|n| n.get("inputs"))
@@ -1371,6 +1422,7 @@ fn would_create_cycle(
                 if next == source_path
                     || next.starts_with(source_path)
                     || source_path.starts_with(&next)
+                    || !seen_paths.insert(next.clone())
                 {
                     return true;
                 }
@@ -1382,9 +1434,10 @@ fn would_create_cycle(
             }
         }
         if !redirected {
-            break;
+            return false;
         }
     }
 
-    false
+    // Exhausted redirect budget: conservatively treat as cyclic.
+    true
 }
