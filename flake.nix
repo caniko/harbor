@@ -6,7 +6,7 @@
     self.submodules = true;
     # Consume qualified tool sources without their consumer flake graphs.
     simit = {
-      url = "git+https://github.com/caniko/simit.git?ref=trunk&rev=2240b1d90c2151e5a66a04a743fbb14a313d4498";
+      url = "git+https://github.com/caniko/simit.git?ref=trunk&rev=81429e06e90afd6a869e3f37ea0a3e6a46af3931";
       flake = false;
     };
     plinth-source = {
@@ -45,7 +45,7 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
     nix-opencode-lsp = {
-      url = "git+https://github.com/caniko/nix-opencode-lsp.git?ref=trunk&rev=b158ee4c3cc9c0d6ca7ab2216906b51990699c8a";
+      url = "git+https://github.com/caniko/nix-opencode-lsp.git?ref=trunk&rev=23e970579ab1d4aba195c65cf62f94333fb16276";
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.flake-utils.follows = "flake-utils";
     };
@@ -69,7 +69,7 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
     fleetix = {
-      url = "github:caniko/fleetix/2230d9ee804a66d94424a91919182e4fcca13ab2";
+      url = "github:caniko/fleetix/237a2906570abb84474f82fcc58b4006260926ea";
       flake = false;
     };
     # The SBF workspace manifest and lock are evaluation inputs, so use an
