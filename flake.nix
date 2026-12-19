@@ -45,7 +45,7 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
     nix-opencode-lsp = {
-      url = "git+https://github.com/caniko/nix-opencode-lsp.git?ref=trunk&rev=23e970579ab1d4aba195c65cf62f94333fb16276";
+      url = "git+https://github.com/caniko/nix-opencode-lsp.git?ref=trunk&rev=b158ee4c3cc9c0d6ca7ab2216906b51990699c8a";
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.flake-utils.follows = "flake-utils";
     };
