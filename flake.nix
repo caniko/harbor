@@ -6,7 +6,7 @@
     self.submodules = true;
     # Consume qualified tool sources without their consumer flake graphs.
     simit = {
-      url = "git+https://github.com/caniko/simit.git?ref=trunk&rev=2240b1d90c2151e5a66a04a743fbb14a313d4498";
+      url = "git+https://github.com/caniko/simit.git?ref=trunk&rev=81429e06e90afd6a869e3f37ea0a3e6a46af3931";
       flake = false;
     };
     plinth-source = {
