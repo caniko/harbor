@@ -148,17 +148,17 @@
     "fleetix": {
       "flake": false,
       "locked": {
-        "lastModified": 1797606294,
-        "narHash": "sha256-YkjWTkVyZn9wAbnf/39rCgmTbbWpvMbpEHTQPCsNFTw=",
+        "lastModified": 1790947744,
+        "narHash": "sha256-m/4aN6/6zS801q8Y1jww1k65z+3x3QlXiaPkyFCmacQ=",
         "owner": "caniko",
         "repo": "fleetix",
-        "rev": "237a2906570abb84474f82fcc58b4006260926ea",
+        "rev": "2230d9ee804a66d94424a91919182e4fcca13ab2",
         "type": "github"
       },
       "original": {
         "owner": "caniko",
         "repo": "fleetix",
-        "rev": "237a2906570abb84474f82fcc58b4006260926ea",
+        "rev": "2230d9ee804a66d94424a91919182e4fcca13ab2",
         "type": "github"
       }
     },

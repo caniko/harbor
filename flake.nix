@@ -69,7 +69,7 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
     fleetix = {
-      url = "github:caniko/fleetix/237a2906570abb84474f82fcc58b4006260926ea";
+      url = "github:caniko/fleetix/2230d9ee804a66d94424a91919182e4fcca13ab2";
       flake = false;
     };
     # The SBF workspace manifest and lock are evaluation inputs, so use an
