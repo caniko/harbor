@@ -371,7 +371,10 @@ in {
     shell = pkgs.mkShell (databaseTestEnvironment
       // {
         # Protocol tests exchange authenticated records between Rust and Node.
-        packages = [toolchain.rustToolchain pkgs.pkg-config pkgs.openssl pkgs.git pkgs.python3 pkgs.uv pkgs.jq pkgs.nodejs formatters.${system}.config.build.wrapper] ++ nixlib.optionals pkgs.stdenv.hostPlatform.isLinux [pkgs.util-linux];
+        packages =
+          [toolchain.rustToolchain pkgs.pkg-config pkgs.openssl pkgs.git pkgs.python3 pkgs.uv pkgs.jq pkgs.nodejs formatters.${system}.config.build.wrapper]
+          # Linux offload worker tests invoke cargo nextest and setpriv.
+          ++ nixlib.optionals pkgs.stdenv.hostPlatform.isLinux [pkgs.cargo-nextest pkgs.util-linux];
         shellHook = nixlib.optionalString pkgs.stdenv.hostPlatform.isLinux ''
           # nix-direnv may cache exports after Nix removes its shell TMPDIR.
           export HARBOR_DB_TEST_TMPDIR="''${XDG_RUNTIME_DIR:-/tmp}"
