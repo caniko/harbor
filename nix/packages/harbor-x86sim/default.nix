@@ -16,6 +16,7 @@ in
     passthru = {inherit sdkRelativePath;};
     text = ''
       readonly raw_root=${lib.escapeShellArg (toString x86sim)}
+      readonly exec_env=${lib.getExe' x86sim.execEnv "x86sim-exec"}
       readonly integrity=${integrity}
       readonly package_version=${lib.escapeShellArg x86sim.manifest.version}
       readonly sdk_relative_path=${lib.escapeShellArg sdkRelativePath}

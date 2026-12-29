@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 umask 077
-: "${raw_root:?}" "${package_version:?}" "${integrity:?}" "${sdk_relative_path:?}"
+: "${raw_root:?}" "${exec_env:?}" "${package_version:?}" "${integrity:?}" "${sdk_relative_path:?}"
 
 fail() {
     local code
@@ -223,9 +223,9 @@ case $op in
         if [[ -f $config/$sdk_relative_path/usr/lib/libSystem.tbd ]]; then
             export SDKROOT=$config/$sdk_relative_path
         fi
-        export PATH=$raw_root/bin:$data/x86sim-dev/swift/usr/bin:$data/home/.local/bin:$SWIFTLY_BIN_DIR:$PATH
+        export HARBOR_EXEC_PATH=$data/x86sim-dev/swift/usr/bin:$data/home/.local/bin:$SWIFTLY_BIN_DIR:$PATH
         shopt -s execfail
-        exec -- "$@" || fail 1 ;;
+        exec -- "$exec_env" "$@" || fail 1 ;;
     setup)
         if [[ $1 == toolchain ]]; then
             # The installer also checks the SDK, which is provisioned separately.
@@ -265,7 +265,9 @@ if [[ $package == ok && $offline == no ]]; then
         [[ $toolchain == ok ]] || fail 1
         exit 0
     fi
-    if jq -e 'any(.checks[]; .name == "Runtimes" and .level == "ok")' <<< "$report" >/dev/null; then
+    # "Runtimes" is the absence diagnostic. Incomplete images also get
+    # individual reports, but only a successful runtime check counts.
+    if jq -e 'any(.checks[]; (.name | startswith("Runtime ")) and .level == "ok")' <<< "$report" >/dev/null; then
         sim=ok
     fi
     if [[ $sim == ok ]]; then

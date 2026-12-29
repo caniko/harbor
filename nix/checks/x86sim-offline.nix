@@ -138,6 +138,18 @@ in
     export SDKROOT="$sdk" IPHONEOS_DEPLOYMENT_TARGET=15.0
     ${cli} exec -- ${shell.CC_aarch64_apple_ios_sim} --version > clang.txt
     grep -q 'clang version' clang.txt
+
+    # Like downloaded Swift, this ELF needs a conventional Linux loader.
+    swift="$data/x86sim-dev/swift/usr/bin/swift"
+    install -Dm755 ${pkgs.bash}/bin/bash "$swift"
+    ${pkgs.patchelf}/bin/patchelf --set-interpreter /lib64/ld-linux-x86-64.so.2 "$swift"
+    ${cli} exec -- swift -c 'printf "%s\n" "$1"' _ 'literal * ;' > argv.txt
+    test "$(cat argv.txt)" = 'literal * ;'
+    ${cli} exec -- x86sim --version > version.txt
+    grep -Fx 'x86Sim ${x86sim.manifest.version}' version.txt
+    status=0
+    ${cli} exec -- env x86sim update || status=$?
+    test "$status" = 2
     noOpt
     touch "$out"
   ''

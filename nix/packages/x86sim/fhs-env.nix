@@ -5,7 +5,7 @@
   payload,
   launcher,
 }: let
-  runScript = pkgs.writeShellScript "x86sim-run" ''
+  native = pkgs.writeShellScriptBin "x86sim" ''
     set -euo pipefail
     export PATH=${payload}/bin:/usr/bin:/bin
     unset APPIMAGE APPDIR ARGV0 OWD APPIMAGE_EXTRACT_AND_RUN APPIMAGE_UPDATE_INFORMATION \
@@ -69,11 +69,8 @@
     ) 9>"$X86SIM_ROOT/.launch.lock"
     exec "$X86SIM_APP/${launcher}" "$@"
   '';
-in
-  pkgs.buildFHSEnv {
-    pname = "x86sim";
+  fhs = {
     inherit (manifest) version;
-    inherit runScript;
     # Reserve /opt in the FHS tree so bwrap never imports the host directory.
     extraBuildCommands = ''mkdir -p "$out/opt"'';
     extraBwrapArgs = ["--tmpfs /opt"];
@@ -150,10 +147,26 @@ in
         tzdata
       ];
     extraOutputsToInstall = ["dev"];
+  };
+  mkFHS = attrs: pkgs.buildFHSEnv (fhs // attrs);
+  execEnv = mkFHS {
+    pname = "x86sim-exec";
+    runScript = pkgs.writeShellScript "x86sim-exec" ''
+      set -eu
+      # Use the guarded native command without nesting a second FHS sandbox.
+      export PATH=${native}/bin:$HARBOR_EXEC_PATH:/usr/bin:/bin
+      unset HARBOR_EXEC_PATH
+      exec -- "$@"
+    '';
+  };
+in
+  mkFHS {
+    pname = "x86sim";
+    runScript = "${native}/bin/x86sim";
     extraInstallCommands = ''
       install -Dm644 ${./manifest.json} "$out/share/x86sim/manifest.json"
     '';
-    passthru = {inherit payload manifest;};
+    passthru = {inherit payload manifest execEnv;};
     meta = {
       description = "Pinned x86Sim launcher with unprivileged Darling";
       mainProgram = "x86sim";

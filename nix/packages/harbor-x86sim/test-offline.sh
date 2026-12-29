@@ -5,6 +5,7 @@ wrapper=$(dirname -- "$0")/harbor-x86sim.sh
 root=$(mktemp -d)
 trap 'rm -rf -- "$root"' EXIT
 export HOME=$root/home raw_root=$root/raw package_version=1.0.0
+export exec_env=$raw_root/bin/x86sim-exec
 export sdk_relative_path=swiftpm/test.sdk
 export XDG_DATA_HOME=$root/data XDG_CONFIG_HOME=$root/config XDG_CACHE_HOME=$root/cache
 export X86SIM_DATA=$root/ordinary SWIFTLY_HOME_DIR=$root/ordinary SDKROOT=$root/ordinary
@@ -18,6 +19,11 @@ shift 4
 export isolated=yes
 exec "$@"
 STUB
+cat > "$exec_env" <<'STUB'
+#!/usr/bin/env bash
+export PATH=$raw_root/bin:$HARBOR_EXEC_PATH
+exec -- "$@"
+STUB
 cat > "$raw_root/bin/x86sim" <<'STUB'
 #!/usr/bin/env bash
 set -eu
@@ -28,7 +34,13 @@ echo secret-marker >&2
 case "$*" in
     --version) echo "x86Sim ${version:-1.0.0}" ;;
     'check --json')
-        printf '{"schema":1,"checks":[{"name":"Programs","level":"ok"},{"name":"Translator","level":"ok"},{"name":"Darling","level":"%s"},{"name":"Graphics (Vulkan)","level":"%s"},{"name":"Runtimes","level":"%s"}]}\n' "${ns-ok}" "${vk-ok}" "${runtime_level-ok}"
+        runtime='{"name":"Runtime iOS 18.0","level":"ok"}'
+        case ${runtime_level-ok} in
+            fail) runtime='{"name":"Runtimes","level":"fail"}' ;;
+            warn) runtime='{"name":"Runtime iOS 18.0","level":"warn"}' ;;
+            mixed) runtime+=',{"name":"Runtime iOS 26.1","level":"warn"}' ;;
+        esac
+        printf '{"schema":1,"checks":[{"name":"Programs","level":"ok"},{"name":"Translator","level":"ok"},{"name":"Darling","level":"%s"},{"name":"Graphics (Vulkan)","level":"%s"},%s]}\n' "${ns-ok}" "${vk-ok}" "$runtime"
         exit "${check_rc-0}" ;;
     'dev status --json')
         packages=',{"id":"packages","state":"ok"}'
@@ -110,6 +122,10 @@ export XDG_RUNTIME_DIR=$root/run
 mkdir "$XDG_RUNTIME_DIR"
 sdk_state=missing runtime_level=fail check_rc=1 run 3 doctor --json
 check '.blockers == ["sdk","runtime","hub"] and (.buildReady | not)'
+runtime_level=warn run 3 doctor --json
+check '(.runtimeReady | not) and .blockers == ["runtime","hub"]'
+runtime_level=mixed run 3 doctor --json
+check '.runtimeReady and .blockers == ["hub"]'
 run 3 hub status --json
 check '. == {schema:1,hubReady:false,blockers:["hub"]}'
 run 3 doctor --json
