@@ -1,0 +1,91 @@
+{
+  pkgs,
+  x86sim,
+  harborX86sim,
+}: let
+  inherit (pkgs) lib;
+  cli = lib.getExe' harborX86sim "harbor-x86sim";
+  manifest = "${x86sim}/share/x86sim/manifest.json";
+  manifestSha256 = builtins.hashFile "sha256" ../packages/x86sim/manifest.json;
+in
+  pkgs.runCommand "x86sim-offline" {nativeBuildInputs = [pkgs.jq];} ''
+    set -eu
+    umask 077
+    test -x ${lib.getExe' x86sim "x86sim"}
+    test -x ${cli}
+    printf '%s  %s\n' ${lib.escapeShellArg manifestSha256} ${lib.escapeShellArg manifest} | sha256sum --check --strict -
+
+    export HOME="$TMPDIR/home"
+    export XDG_DATA_HOME="$HOME/data" XDG_CONFIG_HOME="$HOME/config"
+    export XDG_CACHE_HOME="$HOME/cache" XDG_RUNTIME_DIR="$HOME/run"
+    mkdir -p "$XDG_DATA_HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$XDG_RUNTIME_DIR"
+
+    # Refuse to run against an existing host /opt, including a dangling link.
+    noOpt() {
+      test ! -e /opt
+      test ! -L /opt
+    }
+    noOpt
+    inspect() {
+      local result=$1 expected=$2 status=0
+      shift 2
+      ${pkgs.strace}/bin/strace -f -qq -o probes -e trace=socket,execve \
+        ${cli} "$@" --json > "$result" || status=$?
+      test "$status" = "$expected" || { cat "$result" >&2; exit 1; }
+      if grep -Eq 'socket\(AF_INET|"(serve|setup|fetch|update|start)"' probes; then
+        echo 'unexpected network, provisioning or service operation' >&2
+        exit 1
+      fi
+      test "$(wc -l < "$result")" = 1
+    }
+    inspect doctor.json 0 doctor --offline
+    test ! -e "$XDG_DATA_HOME/harbor"
+    test ! -e "$XDG_CACHE_HOME/harbor"
+    test ! -e "$XDG_CONFIG_HOME/harbor"
+    jq -es '
+      length == 1 and (.[0] |
+        .schema == 1 and (.version | type == "string" and length > 0) and
+        .packageReady == true and .buildReady == false and
+        .runtimeReady == false and .hubReady == false and
+        [.checks[].id] == ["package", "toolchain", "sdk", "runtime", "hub"] and
+        .checks[0].status == "ok" and
+        (.checks[1].status == "ok" or .checks[1].status == "unavailable") and
+        all(.checks[2:][]; .status == "unavailable") and
+        .blockers == [.checks[] | select(.status != "ok").id])
+    ' doctor.json >/dev/null
+
+    inspect hub.json 3 hub status
+    jq -es 'length == 1 and (.[0] | .schema == 1 and .hubReady == false and
+      .blockers == ["runtime", "hub"])' hub.json >/dev/null
+
+    # A missing authorization must stop setup before any download. Deny
+    # sockets even in a non-sandboxed build and reject network attempts.
+    credentials="$XDG_CONFIG_HOME/harbor/x86sim/credentials"
+    mkdir -p "$(dirname "$credentials")"
+    runtimeProbe() {
+      status=0
+      ${pkgs.strace}/bin/strace -f -qq -o sockets -e trace=socket -e inject=socket:error=EACCES \
+        ${cli} setup runtime --build 22A1 >setup.out || status=$?
+      test ! -s setup.out
+      if grep -q 'socket(AF_INET' sockets; then
+        echo 'runtime setup attempted network access without authorization' >&2
+        exit 1
+      fi
+    }
+    test ! -e "$credentials"
+    runtimeProbe
+    test "$status" = 3
+    test ! -e "$credentials"
+
+    # An unsafe file is broken configuration, not absent provisioning.
+    install -m 0644 /dev/null "$credentials"
+    runtimeProbe
+    test "$status" = 2
+    rm "$credentials"
+    status=0
+    ${cli} exec -- x86sim update || status=$?
+    test "$status" = 2
+    test ! -e "$XDG_RUNTIME_DIR/harbor-x86sim/hub.sock"
+    noOpt
+    touch "$out"
+  ''

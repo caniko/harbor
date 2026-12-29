@@ -1,0 +1,258 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+: "${raw_root:?}" "${package_version:?}" "${integrity:?}"
+
+fail() {
+    local code
+    case $1 in
+        2) code=invalid_request ;;
+        3) code=provisioning_unavailable ;;
+        *) code=failed; set -- 1 ;;
+    esac
+    if [[ $json == yes ]]; then
+        printf '{"schema":1,"error":"%s"}\n' "$code"
+    else
+        printf 'harbor-x86sim: %s\n' "$code" >&2
+    fi
+    exit "$1"
+}
+
+valid_build() { [[ $1 =~ ^[[:alnum:]][[:alnum:]._-]*$ && ${1,,} != latest ]]; }
+
+json=yes
+offline=no
+op=${1-}
+if (($#)); then shift; fi
+case $op in
+    doctor)
+        if [[ ${1-} == --offline ]]; then offline=yes; shift; fi
+        [[ $# == 1 && $1 == --json ]] || fail 2 ;;
+    setup)
+        json=no
+        case ${1-} in
+            toolchain) [[ $# == 1 ]] || fail 2 ;;
+            sdk) [[ $# == 3 && $2 == --xip && -f $3 && -r $3 ]] || fail 2 ;;
+            runtime) [[ $# == 3 && $2 == --build ]] || fail 2; valid_build "$3" || fail 2 ;;
+            *) fail 2 ;;
+        esac ;;
+    device)
+        case ${1-} in
+            list) [[ $# == 2 && $2 == --json ]] || fail 2; op=list ;;
+            create)
+                op=create
+                shift
+                name='' model='' build='' format=''
+                while (($#)); do
+                    case $1 in
+                        --json) [[ -z $format ]] || fail 2; format=json ;;
+                        --name|--model|--runtime)
+                            [[ -n ${2-} && $2 != -* ]] || fail 2
+                            case $1 in
+                                --name) [[ -z $name ]] || fail 2; name=$2 ;;
+                                --model) [[ -z $model ]] || fail 2; model=$2 ;;
+                                --runtime) [[ -z $build ]] || fail 2; valid_build "$2" || fail 2; build=$2 ;;
+                            esac
+                            shift ;;
+                        *) fail 2 ;;
+                    esac
+                    shift
+                done
+                [[ -n $name && -n $model ]] || fail 2
+                # The short form selects the upstream default. The pinned form needs both flags.
+                [[ ( -z $build && -z $format ) || ( -n $build && -n $format ) ]] || fail 2
+                set -- create --name "$name" --model "$model"
+                if [[ -n $build ]]; then set -- "$@" --runtime "$build"; fi
+                set -- "$@" --json ;;
+            *) fail 2 ;;
+        esac ;;
+    hub) [[ $# == 2 && $1 == status && $2 == --json ]] || fail 2 ;;
+    exec)
+        json=no
+        [[ $# -ge 2 && $1 == -- && -n $2 ]] || fail 2
+        shift
+        # No shell interpretation. Guard direct updater commands and raw CLI verbs.
+        case ${1##*/} in
+            update|upgrade|install|self|self-update|self-install) fail 2 ;;
+            x86sim)
+                for arg in "${@:2}"; do
+                    case $arg in
+                        update|upgrade|install|self|self-update|self-install|setup|--update|--self-update|--self-install) fail 2 ;;
+                        -*) continue ;;
+                        *) break ;;
+                    esac
+                done ;;
+        esac ;;
+    *) fail 2 ;;
+esac
+
+private_dir() {
+    [[ -d $1 && ! -L $1 && -O $1 && $(stat -c %a -- "$1") == 700 ]]
+}
+
+# Compute all defaults before changing HOME. No mkdir or permission repair on inspection.
+data=${XDG_DATA_HOME:-${HOME-}/.local/share}/harbor/x86sim
+cache=${XDG_CACHE_HOME:-${HOME-}/.cache}/harbor/x86sim
+config=${XDG_CONFIG_HOME:-${HOME-}/.config}/harbor/x86sim
+[[ -n ${HOME-} || ( -n ${XDG_DATA_HOME-} && -n ${XDG_CACHE_HOME-} && -n ${XDG_CONFIG_HOME-} ) ]] || fail 2
+runtime=${XDG_RUNTIME_DIR:-}
+if [[ $offline == no ]]; then
+    [[ $runtime == /* ]] || fail 2
+    private_dir "$runtime" || fail 2
+else
+    runtime=
+fi
+unset "${!X86SIM_@}" "${!SWIFT_@}" "${!SWIFTLY_@}" SDKROOT DEVELOPER_DIR TOOLCHAINS
+export X86SIM_DATA=$data X86SIM_CACHE=$cache X86SIM_CONFIG=$config
+export XDG_DATA_HOME=$data XDG_CACHE_HOME=$cache XDG_CONFIG_HOME=$config
+export HOME=$data/home XDG_STATE_HOME=$data/state
+export SWIFTLY_HOME_DIR=$data/toolchain SWIFTLY_BIN_DIR=$data/toolchain/bin
+dirs=("$data" "$cache" "$config" "$HOME" "$XDG_STATE_HOME" "$SWIFTLY_HOME_DIR" "$SWIFTLY_BIN_DIR")
+if [[ -n $runtime ]]; then
+    export XDG_RUNTIME_DIR=$runtime/harbor-x86sim
+    export X86SIM_HUB_SOCKET=$XDG_RUNTIME_DIR/hub.sock
+    dirs+=("$XDG_RUNTIME_DIR")
+else
+    unset XDG_RUNTIME_DIR
+fi
+for dir in "${dirs[@]}"; do
+    [[ $dir == /* ]] || fail 2
+    if [[ -e $dir || -L $dir ]]; then private_dir "$dir" || fail 2; fi
+done
+credentials=$config/credentials
+if [[ -e $credentials || -L $credentials ]]; then
+    [[ -f $credentials && ! -L $credentials && -O $credentials && -r $credentials &&
+       $(stat -c %a -- "$credentials") == 600 ]] || fail 2
+    export X86SIM_CREDENTIALS=$credentials
+fi
+
+if [[ $op == setup && $1 == runtime && ! -s $credentials ]]; then fail 3; fi
+
+raw=("$raw_root/bin/x86sim")
+if [[ $offline == yes ]]; then raw=(unshare --user --map-current-user --net -- "${raw[@]}"); fi
+probe() (
+    # Even read-only upstream commands create scratch and graphics caches.
+    if [[ $offline == yes ]]; then
+        scratch=$(mktemp -d) || exit 1
+        trap 'rm -rf -- "$scratch"' EXIT
+        export HOME=$scratch XDG_DATA_HOME=$scratch/data XDG_CACHE_HOME=$scratch/cache
+        export XDG_CONFIG_HOME=$scratch/config XDG_STATE_HOME=$scratch/state
+        unset X86SIM_DATA X86SIM_CACHE X86SIM_CONFIG X86SIM_CREDENTIALS
+        cd "$scratch" || exit 1
+    fi
+    "${raw[@]}" "$@"
+)
+verify_package() {
+    local version rc=0
+    (cd "$raw_root" && sha256sum --status -c "$integrity") || return 1
+    # The FHS version probe verifies the pinned payload tree and native launcher.
+    version=$(probe --version) || return 1
+    [[ $version == "x86Sim $package_version" ]] || return 1
+    # v0.23 exits 1 on aggregate failure (including no installed runtime).
+    report=$(probe check --json) || rc=$?
+    ((rc <= 1)) || return 1
+    jq -se '
+        def passes($name): [.checks[] | select(.name == $name) | .level] == ["ok"];
+        length == 1 and (.[0] | .schema == 1 and passes("Programs") and
+          passes("Darling") and passes("Translator") and passes("Graphics (Vulkan)"))
+    ' <<< "$report" >/dev/null
+}
+
+# Project only contract fields. Raw diagnostics may contain authorization or signed URLs.
+devices() {
+    local result
+    result=$("${raw[@]}" device "$@" 2>/dev/null) || return $?
+    jq -cse --arg action "$1" '
+        def record:
+            {udid, name, model, runtime, state, abi: (.abi // "x86_64"), provider: (.provider // "x86sim")}
+            | if (all(.[]; type == "string" and length > 0)
+                  and (.udid | test("\\A[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\\z"))
+                  and .abi == "x86_64" and .provider == "x86sim"
+                  and (.state == "running" or .state == "stopped" or .state == "unavailable"))
+              then .udid |= ascii_downcase else error("invalid device") end;
+        select(length == 1) | .[0] | select(.schema == 1)
+        | if $action == "create" then {schema:1, device:(.device | record | select(.state == "stopped"))}
+          else select(.phones | type == "array") | {schema:1, devices:(.phones | map(record))}
+               | select((.devices | length) == (.devices | unique_by(.udid) | length)) end
+    ' <<< "$result" 2>/dev/null || return 1
+}
+
+package=failed toolchain=unavailable sdk=unavailable sim=unavailable hub=unavailable
+if verify_package 2>/dev/null; then package=ok; fi
+case $op in
+    doctor|hub) ;;
+    *) [[ $package == ok ]] || fail 1 ;;
+esac
+case $op in
+    setup|create|exec)
+        mkdir -p -- "${dirs[@]}" || fail 1 ;;
+esac
+case $op in
+    exec)
+        export PATH=$raw_root/bin:$SWIFTLY_BIN_DIR:$PATH
+        shopt -s execfail
+        exec -- "$@" || fail 1 ;;
+    setup)
+        if [[ $1 == runtime ]]; then set -- runtime fetch "$3"; else set -- dev setup "$@"; fi
+        "${raw[@]}" "$@" >/dev/null 2>&1 || fail "$?"
+        exit 0 ;;
+    list|create) devices "$@" || fail "$?"; exit 0 ;;
+esac
+
+if [[ $package == ok && $offline == no ]]; then
+    # Preserve independent component results when the aggregate status is nonzero.
+    rc=0
+    status=$("${raw[@]}" dev status --json 2>/dev/null) || rc=$?
+    if fields=$(jq -ser --argjson rc "$rc" '
+        def status($ids):
+            [.pieces[] | select(.id as $id | $ids | index($id)) | .state] as $states
+            | if ($states | length) != ($ids | length) then "failed"
+              elif all($states[]; . == "ok") then "ok"
+              elif all($states[]; . == "ok" or . == "missing") then "unavailable"
+              else "failed" end;
+        select(length == 1) | .[0] | select(.schema == 2 and ($rc == 0 or $rc == 1))
+        | [status(["swift","xtool","packages"]),status(["sdk"])]
+        | @tsv' <<< "$status" 2>/dev/null); then
+        read -r toolchain sdk <<< "$fields"
+    else
+        toolchain=failed sdk=failed
+    fi
+    if jq -e 'any(.checks[]; .name == "Runtimes" and .level == "ok")' <<< "$report" >/dev/null; then
+        sim=ok
+    fi
+    if [[ $sim == ok ]]; then
+        rc=0
+        devices list --json >/dev/null || rc=$?
+        case $rc in 0) ;; 3) sim=unavailable ;; *) sim=failed ;; esac
+    fi
+    if [[ -S $X86SIM_HUB_SOCKET ]]; then
+        rc=0
+        answer=$("${raw[@]}" hub status --json 2>/dev/null) || rc=$?
+        if ((rc == 3)); then hub=unavailable
+        elif ((rc != 0)); then hub=failed
+        else
+            hub=$(jq -ser 'select(length == 1) | .[0] | select(.schema == 1)
+                | if .hubReady == true then "ok" elif .hubReady == false then "unavailable" else "failed" end' \
+                <<< "$answer" 2>/dev/null) || hub=failed
+        fi
+    fi
+fi
+
+checks=(package "$package" runtime "$sim" hub "$hub")
+if [[ $op == doctor ]]; then
+    checks=(package "$package" toolchain "$toolchain" sdk "$sdk" runtime "$sim" hub "$hub")
+fi
+jq -cn --arg version "$package_version" --arg op "$op" --args '
+    $ARGS.positional as $a
+    | [range(0; $a|length; 2) | {id:$a[.],status:$a[.+1]}] as $checks
+    | [$checks[] | select(.status != "ok").id] as $blockers
+    | def ready($id): ($blockers | index($id)) == null;
+      (ready("package") and ready("runtime")) as $runtime
+    | {schema:1,hubReady:($runtime and ready("hub")),blockers:$blockers}
+    | if $op == "doctor" then . + {version:$version,checks:$checks,packageReady:ready("package"),
+        buildReady:(ready("package") and ready("toolchain") and ready("sdk")),runtimeReady:$runtime}
+      else . end' "${checks[@]}"
+for check in "${checks[@]}"; do [[ $check != failed ]] || exit 1; done
+if [[ $offline == no ]]; then
+    for check in "${checks[@]}"; do [[ $check != unavailable ]] || exit 3; done
+fi

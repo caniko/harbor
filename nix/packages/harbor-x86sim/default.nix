@@ -1,0 +1,25 @@
+{
+  pkgs,
+  lib,
+  x86sim,
+}: let
+  # The upstream launcher hash covers the native binary, not the FHS wrapper.
+  integrity = pkgs.runCommand "x86sim-integrity" {} ''
+    cd ${x86sim}
+    sha256sum bin/x86sim share/x86sim/manifest.json > "$out"
+  '';
+in
+  pkgs.writeShellApplication {
+    name = "harbor-x86sim";
+    runtimeInputs = [pkgs.coreutils pkgs.jq pkgs.util-linux];
+    text = ''
+      readonly raw_root=${lib.escapeShellArg (toString x86sim)}
+      readonly integrity=${integrity}
+      readonly package_version=${lib.escapeShellArg x86sim.manifest.version}
+      ${lib.removePrefix "#!/usr/bin/env bash\n" (builtins.readFile ./harbor-x86sim.sh)}
+    '';
+    meta = {
+      description = "Isolated x86sim provisioning and readiness checks";
+      platforms = ["x86_64-linux"];
+    };
+  }

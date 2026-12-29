@@ -1,0 +1,154 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+wrapper=$(dirname -- "$0")/harbor-x86sim.sh
+root=$(mktemp -d)
+trap 'rm -rf -- "$root"' EXIT
+export HOME=$root/home raw_root=$root/raw package_version=1.0.0
+export XDG_DATA_HOME=$root/data XDG_CONFIG_HOME=$root/config XDG_CACHE_HOME=$root/cache
+export X86SIM_DATA=$root/ordinary SWIFTLY_HOME_DIR=$root/ordinary SDKROOT=$root/ordinary
+export PATH=$raw_root/bin:$PATH trace=$root/trace
+unset XDG_RUNTIME_DIR
+mkdir -p "$raw_root/bin" "$raw_root/share/x86sim"
+cat > "$raw_root/bin/unshare" <<'STUB'
+#!/usr/bin/env bash
+[[ $1 == --user && $2 == --map-current-user && $3 == --net && $4 == -- ]] || exit 1
+shift 4
+export isolated=yes
+exec "$@"
+STUB
+cat > "$raw_root/bin/x86sim" <<'STUB'
+#!/usr/bin/env bash
+set -eu
+printf '%s %s\n' "${isolated-live}" "$*" >> "$trace"
+if [[ $* == 'device create --name update --model Phone --runtime 22A1 --json' ]]; then exit 23; fi
+echo secret-marker >&2
+case "$*" in
+    --version) echo "x86Sim ${version:-1.0.0}" ;;
+    'check --json')
+        printf '{"schema":1,"checks":[{"name":"Programs","level":"ok"},{"name":"Translator","level":"ok"},{"name":"Darling","level":"%s"},{"name":"Graphics (Vulkan)","level":"%s"},{"name":"Runtimes","level":"%s"}]}\n' "${ns-ok}" "${vk-ok}" "${runtime_level-ok}"
+        exit "${check_rc-0}" ;;
+    'dev status --json')
+        printf '{"schema":%s,"pieces":[{"id":"swift","state":"%s"},{"id":"xtool","state":"ok"},{"id":"packages","state":"ok"},{"id":"sdk","state":"%s"}],"url":"secret-marker"}\n' \
+            "${schema-2}" "${tool-ok}" "${sdk_state-ok}"
+        exit "${status_rc-0}" ;;
+    'device list --json')
+        if [[ -v inventory ]]; then echo "$inventory"; else echo '{"schema":1,"phones":[]}'; fi ;;
+    'device create --name Test Phone --model Phone'*' --json')
+        echo '{"schema":1,"device":{"name":"Test Phone","model":"Phone","runtime":"22A1","state":"stopped","udid":"ABCDE123-1234-1234-1234-000000000000","extra":"secret-marker"}}' ;;
+    'hub status --json') echo '{"schema":1,"hubReady":true}' ;;
+    'dev setup '*|'runtime fetch '*) echo secret-marker; exit "${setup_rc-0}" ;;
+    *) exit 99 ;;
+esac
+STUB
+chmod +x "$raw_root/bin/"*
+export integrity=$root/integrity
+manifest=$raw_root/share/x86sim/manifest.json
+echo '{"version":"1.0.0"}' > "$manifest"
+(cd "$raw_root" && sha256sum bin/x86sim share/x86sim/manifest.json) > "$integrity"
+
+count=0
+bad() { printf 'FAIL %d: %s\n' "$count" "$1" >&2; exit 1; }
+check() { jq -es "length == 1 and (.[0] | ($1))" "$root/out" >/dev/null || bad "$1"; }
+run() {
+    local expected=$1 rc=0
+    shift
+    ((++count))
+    : > "$trace"
+    bash "$wrapper" "$@" > "$root/out" 2> "$root/err" || rc=$?
+    [[ $rc == "$expected" ]] || bad "$*: expected exit $expected, got $rc"
+    if grep -q secret-marker "$root/out" "$root/err"; then bad 'raw diagnostic leaked'; fi
+    if [[ $1 == doctor && $rc != 2 ]]; then
+        check '.schema == 1 and .version == "1.0.0" and
+            ([.checks[].id] == ["package","toolchain","sdk","runtime","hub"]) and
+            all(.checks[]; .status == "ok" or .status == "unavailable" or .status == "failed") and
+            (.blockers == [.checks[] | select(.status != "ok").id]) and
+            (.packageReady == (.checks[0].status == "ok")) and
+            (.buildReady == (.packageReady and all(.checks[1:3][]; .status == "ok"))) and
+            (.runtimeReady == (.packageReady and .checks[3].status == "ok")) and
+            (.hubReady == (.runtimeReady and .checks[4].status == "ok"))'
+    fi
+    if [[ $1 != setup ]] && grep -q ' setup ' "$trace"; then bad 'implicit provisioning'; fi
+}
+
+run 0 doctor --offline --json
+check '.packageReady and (.buildReady or .runtimeReady or .hubReady | not) and .blockers == ["toolchain","sdk","runtime","hub"]'
+[[ $(<"$trace") == $'yes --version\nyes check --json' && ! -e $root/data && ! -e $root/cache && ! -e $root/config ]] || bad 'offline side effects'
+vk=failed run 1 doctor --offline --json
+ns=failed run 1 doctor --offline --json
+version=2.0.0 run 1 doctor --offline --json
+check '.checks[0].status == "failed"'
+cp "$manifest" "$root/original"
+echo '{}' > "$manifest"
+run 1 doctor --offline --json
+[[ ! -s $trace ]] || bad 'executed mismatched manifest'
+cp "$root/original" "$manifest"
+cp "$raw_root/bin/x86sim" "$root/original"
+printf '\n' >> "$raw_root/bin/x86sim"
+run 1 doctor --offline --json
+[[ ! -s $trace ]] || bad 'executed mismatched launcher'
+cp "$root/original" "$raw_root/bin/x86sim"
+runtime_level=fail check_rc=1 run 0 doctor --offline --json
+run 2 doctor --json
+check '. == {schema:1,error:"invalid_request"}'
+export XDG_RUNTIME_DIR=$root/run
+mkdir "$XDG_RUNTIME_DIR"
+sdk_state=missing runtime_level=fail check_rc=1 run 3 doctor --json
+check '.blockers == ["sdk","runtime","hub"] and (.buildReady | not)'
+run 3 hub status --json
+check '. == {schema:1,hubReady:false,blockers:["hub"]}'
+run 3 doctor --json
+check '.buildReady and .runtimeReady and .blockers == ["hub"]'
+tool=failed sdk_state=missing run 1 doctor --json
+schema=1 run 1 doctor --json
+inventory='{"schema":2,"phones":[]}' run 1 doctor --json
+run 0 device list --json
+check '. == {schema:1,devices:[]}'
+inventory='{"schema":1,"phones":[{"udid":"abcde123-1234-1234-1234-000000000000\ninvalid","name":"n","model":"m","runtime":"22A1","state":"stopped"}]}' run 1 device list --json
+check '. == {schema:1,error:"failed"}'
+run 2 device create --name Phone --model Phone --runtime 22A1
+run 2 device create --name Phone --model Phone --json
+run 3 setup runtime --build 22A1
+if grep -q ' setup ' "$trace"; then bad 'unauthorized download'; fi
+run 2 setup runtime --build latest
+run 2 setup sdk --xip "$root/missing"
+run 2 exec -- x86sim update
+run 2 exec -- "$raw_root/bin/x86sim" self-install
+run 2 exec -- self-update
+run 2 exec -- x86sim --verbose self install
+[[ ! -s $trace && ! -e $root/data ]] || bad 'invalid request touched state'
+
+run 0 setup toolchain
+[[ ! -s $root/out && $(tail -1 "$trace") == 'live dev setup toolchain' ]] || bad 'toolchain setup'
+touch "$root/Xcode archive.xip"
+run 0 setup sdk --xip "$root/Xcode archive.xip"
+cred=$XDG_CONFIG_HOME/harbor/x86sim/credentials
+echo secret-marker > "$cred"
+chmod 0644 "$cred"
+run 2 doctor --json
+[[ ! -s $trace ]] || bad 'unsafe credentials reached payload'
+chmod 0600 "$cred"
+run 0 setup runtime --build 22A1
+[[ $(tail -1 "$trace") == 'live runtime fetch 22A1' ]] || bad 'runtime build selection'
+setup_rc=42 run 1 setup runtime --build 22A1
+run 0 device create --model Phone --name 'Test Phone'
+check '.device.udid == "abcde123-1234-1234-1234-000000000000" and .device.abi == "x86_64" and .device.provider == "x86sim"'
+run 0 device create --name 'Test Phone' --model Phone --runtime 22A1 --json
+cat > "$root/assert-env" <<'CHILD'
+[[ $X86SIM_DATA == "$1/data/harbor/x86sim" && $X86SIM_CACHE == "$1/cache/harbor/x86sim" &&
+   $XDG_CONFIG_HOME == "$1/config/harbor/x86sim" && $XDG_RUNTIME_DIR == "$1/run/harbor-x86sim" &&
+   $SWIFTLY_HOME_DIR == "$X86SIM_DATA/toolchain" && -z ${SDKROOT-} && $2 == "* ;" ]] && exit 27
+CHILD
+run 27 exec -- bash "$root/assert-env" "$root" '* ;'
+run 23 exec -- x86sim device create --name update --model Phone --runtime 22A1 --json
+[[ ! -e $root/ordinary && ! -e $HOME ]] || bad 'ordinary state modified'
+python3 -c 'import socket, sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "$root/run/harbor-x86sim/hub.sock"
+run 0 doctor --json
+check '.blockers == [] and .hubReady'
+sdk_state=missing run 0 hub status --json
+check '. == {schema:1,hubReady:true,blockers:[]}'
+tool=failed status_rc=1 run 0 hub status --json
+check '.hubReady and .blockers == []'
+tool=failed status_rc=1 run 1 doctor --json
+check '.hubReady and .blockers == ["toolchain"]'
+printf 'harbor-x86sim: %d cases passed\n' "$count"

@@ -147,6 +147,9 @@ inputs @ {
     // nixlib.optionalAttrs (system == "x86_64-linux") {
       open-pencil-desktop = pkgs.callPackage ./packages/open-pencil-desktop {};
       x86sim = import ./packages/x86sim {inherit pkgs;};
+      harbor-x86sim = pkgs.callPackage ./packages/harbor-x86sim {
+        inherit (self.packages.${system}) x86sim;
+      };
     }
     // import ./packages/freecad-mcp {inherit pkgs;}
     // nixlib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux (import ./packages/blender-mcp {inherit pkgs;});
@@ -201,6 +204,7 @@ in {
       };
       fleetix = import ./modules/fleetix.nix {inherit self;};
       skillnet = import ./modules/skillnet.nix {inherit self;};
+      x86sim-hub = import ./modules/home/x86sim-hub.nix {inherit self;};
     };
   treefmtModules = collectModules "treefmtModules";
   templates = nixlib.foldl' (result: name: result // nixlib.mapAttrs' (key: value: nixlib.nameValuePair "${name}-${key}" value) (components.${name}.templates or {})) {} componentNames;
@@ -340,6 +344,13 @@ in {
     // groups
     // desktopChecks
     // blenderCheck
+    // nixlib.optionalAttrs (system == "x86_64-linux") {
+      x86sim-offline = import ./checks/x86sim-offline.nix {
+        inherit pkgs;
+        inherit (self.packages.${system}) x86sim;
+        harborX86sim = self.packages.${system}.harbor-x86sim;
+      };
+    }
     // skillsCheck
     // {
       template-contract = templateContract;
@@ -383,6 +394,12 @@ in {
       });
   in
     collect "devShells" system
+    // nixlib.optionalAttrs (system == "x86_64-linux") {
+      ios-simulator = import ./devshells/ios-simulator.nix {
+        inherit pkgs;
+        harborX86sim = self.packages.${system}.harbor-x86sim;
+      };
+    }
     // {
       default = shell;
     }

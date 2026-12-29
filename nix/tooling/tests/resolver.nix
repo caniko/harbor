@@ -22,6 +22,8 @@
     system = "aarch64-darwin";
     tools.llm.enable = true;
   };
+  ios = select {frameworks = ["ios-simulator"];};
+  simulatorTools = ["harbor-x86sim" "x86sim"];
 in
   assert disabled.selected == [];
   assert lib.elem "cad" cad.selected && lib.elem "blender" cad.selected;
@@ -30,6 +32,13 @@ in
   assert darwin.unsupported == [] && lib.elem "node" darwin.selected;
   assert lib.elem "cad" unsupported.unsupported;
   assert explicitUnsupported.unsupported == ["llm"];
+  assert lib.all (name: lib.elem name ios.selected && !(lib.elem name (select {}).selected)) simulatorTools;
+  assert lib.all (system:
+    (select {
+      inherit system;
+      frameworks = ["ios-simulator"];
+    }).unsupported
+    == simulatorTools) ["aarch64-linux" "aarch64-darwin" "x86_64-darwin"];
   assert !(builtins.tryEval (builtins.deepSeq (select {frameworks = ["typo"];}) true)).success;
   assert !(builtins.tryEval (builtins.deepSeq (select {tools.typo.enable = true;}) true)).success;
   assert (select {frameworks = ["rust" "rust"];}).selected == (select {frameworks = ["rust"];}).selected; true

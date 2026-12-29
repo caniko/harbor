@@ -80,11 +80,13 @@ in
         gnused
         gawk
         util-linux
+        iproute2
         procps
         file
         git
         curl
         cacert
+        zip
         unzip
         gnutar
         gzip

@@ -22,6 +22,8 @@
         ++ modules;
     };
   disabled = home [{programs.harbor.frameworks = ["cad" "android" "ntt"];}];
+  simulator = home [self.homeManagerModules.x86sim-hub (preset "ios-simulator")];
+  hub = home [self.homeManagerModules.x86sim-hub {services.harbor-x86sim-hub.enable = true;}];
   python = home [
     {
       programs.harbor = {
@@ -335,6 +337,7 @@
       cad = cad.activationPackage.drvPath;
       freecad = freecad.activationPackage.drvPath;
       systemCad = systemCad.config.system.build.toplevel.drvPath;
+      x86simHub = hub.activationPackage.drvPath;
     };
 in
   assert import ./resolver.nix {inherit lib;};
@@ -377,6 +380,13 @@ in
   != "x86_64-linux"
   || (
     assertGood cad
+    && assertGood simulator
+    && assertGood hub
+    && lib.elem self.packages.${system}.x86sim simulator.config.home.packages
+    && lib.elem self.packages.${system}.harbor-x86sim simulator.config.home.packages
+    && !(simulator.config.systemd.user.services ? harbor-x86sim-hub)
+    && hub.config.services.harbor-x86sim-hub.package == self.packages.${system}.harbor-x86sim
+    && hub.config.systemd.user.services.harbor-x86sim-hub.Service.RuntimeDirectory == "harbor-x86sim"
     && lib.elem cadPackage cad.config.home.packages
     && lib.any (lib.hasPrefix "${cadPackage}/bin/harbor-cad worker") cad.config.systemd.user.services.harbor-cad.Service.ExecStart
     && cad.config.programs.harbor.mcp.servers.blender.enabled == false

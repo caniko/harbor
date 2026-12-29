@@ -29,6 +29,7 @@ in {
     solana = "Anchor, Agave and SBF tooling";
     ntt = "Consumer-pinned Wormhole NTT toolchain";
     macos-sdk = "macOS SDK validation and realization tooling";
+    ios-simulator = "Opt-in x86sim tooling for iOS Simulator on Linux";
   };
   tools = {
     harbor-opencode = tool ["core"] ["harbor-opencode"];
@@ -74,6 +75,8 @@ in {
     blender = tool ["cad"] ["blender"];
     openpencil = tool ["javascript" "projects"] ["openpencil" "openpencil-mcp" "openpencil-mcp-http"];
     macos-sdk = tool ["macos-sdk"] ["validate-macos-sdk"];
+    x86sim = (tool ["ios-simulator"] ["x86sim"]) // {systems = ["x86_64-linux"];};
+    harbor-x86sim = (tool ["ios-simulator"] ["harbor-x86sim"]) // {systems = ["x86_64-linux"];};
   };
   # Skill content lives in `owner`'s component; `requires` declares the
   # frameworks it needs, optionally narrowed to `tools` (realized into the
