@@ -103,7 +103,8 @@ prerequisites. A missing optional runtime must not block SDK setup.
 | `$XDG_DATA_HOME/harbor/x86sim/` | Installed toolchain, runtimes and persistent devices |
 | `$XDG_CACHE_HOME/harbor/x86sim/` | Disposable downloads and extraction cache |
 | `$XDG_CONFIG_HOME/harbor/x86sim/` | SwiftPM SDK bundle, configuration and separate `credentials` file |
-| `$XDG_RUNTIME_DIR/harbor-x86sim/` | Private `x86sim-serve.json` for the loopback hub, process state and locks |
+| `$XDG_RUNTIME_DIR/harbor-x86sim/` | Client process state and locks |
+| `$XDG_RUNTIME_DIR/harbor-x86sim-hub/` | Private `x86sim-serve.json` and transient hub state, removed when the service stops |
 
 Unset or empty data, cache and config roots default respectively to
 `$HOME/.local/share`, `$HOME/.cache` and `$HOME/.config`. Require a private,

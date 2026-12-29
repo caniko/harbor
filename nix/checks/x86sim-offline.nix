@@ -5,6 +5,7 @@
 }: let
   inherit (pkgs) lib;
   cli = lib.getExe' harborX86sim "harbor-x86sim";
+  shell = import ../devshells/ios-simulator.nix {inherit pkgs harborX86sim;};
   manifest = "${x86sim}/share/x86sim/manifest.json";
   manifestSha256 = builtins.hashFile "sha256" ../packages/x86sim/manifest.json;
 in
@@ -68,6 +69,13 @@ in
     inspect hub.json 3 hub status
     jq -es 'length == 1 and (.[0] | .schema == 1 and .hubReady == false and
       .blockers == ["runtime", "hub"])' hub.json >/dev/null
+    inspect live.json 3 doctor
+    inspect empty.json 0 device list
+    jq -e '.devices == []' empty.json >/dev/null
+    test ! -e "$XDG_DATA_HOME/harbor"
+    test ! -e "$XDG_CACHE_HOME/harbor"
+    test ! -e "$XDG_CONFIG_HOME/harbor"
+    test ! -e "$XDG_RUNTIME_DIR/harbor-x86sim"
 
     # A missing authorization must stop setup before any download. Deny
     # sockets even in a non-sandboxed build and reject network attempts.
@@ -104,7 +112,7 @@ in
       ${lib.getExe x86sim} $args || status=$?
       test "$status" = 2
     done
-    test ! -e "$XDG_RUNTIME_DIR/harbor-x86sim/x86sim-serve.json"
+    test ! -e "$XDG_RUNTIME_DIR/harbor-x86sim-hub"
     # Check the real toolchain prerequisites, not the builder's host packages.
     unset PKG_CONFIG_PATH
     ${lib.getExe x86sim} dev status --json > dev.json
@@ -114,9 +122,22 @@ in
     # without fetching an Apple image or booting a device.
     mkdir -p "$XDG_DATA_HOME/harbor/x86sim/runtimes/ios-26.1-23B1-arm64/RuntimeRoot"
     ${cli} device create --model "iPhone 17 Pro" --name "Test Phone" --runtime 23B1 --json > created.json
+    data="$XDG_DATA_HOME/harbor/x86sim"
+    printf 'unchanged' > "$data/.launch.lock"
+    rm "$data/cli"
     ${cli} device list --json > devices.json
+    test "$(cat "$data/.launch.lock")" = unchanged
+    test ! -L "$data/cli"
     jq -es '.[0].device as $d | $d.name == "Test Phone" and $d.runtime == "23B1" and
       $d.state == "stopped" and ($d.udid | length == 36) and .[1].devices == [$d]' created.json devices.json
+
+    # Clang --version requires the shell's SDK marker, not Apple contents.
+    sdk="$XDG_CONFIG_HOME/harbor/x86sim/${harborX86sim.sdkRelativePath}"
+    mkdir -p "$sdk/usr/lib"
+    touch "$sdk/usr/lib/libSystem.tbd"
+    export SDKROOT="$sdk" IPHONEOS_DEPLOYMENT_TARGET=15.0
+    ${cli} exec -- ${shell.CC_aarch64_apple_ios_sim} --version > clang.txt
+    grep -q 'clang version' clang.txt
     noOpt
     touch "$out"
   ''

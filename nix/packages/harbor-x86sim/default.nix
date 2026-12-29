@@ -3,6 +3,7 @@
   lib,
   x86sim,
 }: let
+  sdkRelativePath = "swiftpm/swift-sdks/darwin.artifactbundle/Developer/Platforms/iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator.sdk";
   # The upstream launcher hash covers the native binary, not the FHS wrapper.
   integrity = pkgs.runCommand "x86sim-integrity" {} ''
     cd ${x86sim}
@@ -11,11 +12,13 @@
 in
   pkgs.writeShellApplication {
     name = "harbor-x86sim";
-    runtimeInputs = [pkgs.coreutils pkgs.jq pkgs.util-linux];
+    runtimeInputs = [pkgs.bubblewrap pkgs.coreutils pkgs.jq pkgs.util-linux];
+    passthru = {inherit sdkRelativePath;};
     text = ''
       readonly raw_root=${lib.escapeShellArg (toString x86sim)}
       readonly integrity=${integrity}
       readonly package_version=${lib.escapeShellArg x86sim.manifest.version}
+      readonly sdk_relative_path=${lib.escapeShellArg sdkRelativePath}
       ${lib.removePrefix "#!/usr/bin/env bash\n" (builtins.readFile ./harbor-x86sim.sh)}
     '';
     meta = {

@@ -14,7 +14,7 @@
       XDG_CONFIG_HOME="''${XDG_CONFIG_HOME:-$HOME/.config}" \
       XDG_CACHE_HOME="''${XDG_CACHE_HOME:-$HOME/.cache}" \
       ${lib.getExe' cfg.package "harbor-x86sim"} exec -- \
-      ${pkgs.coreutils}/bin/env HOME="$PWD" XDG_CONFIG_HOME="$PWD" XDG_STATE_HOME="$PWD" \
+      ${pkgs.coreutils}/bin/env HOME="$PWD" XDG_RUNTIME_DIR="$PWD" XDG_CONFIG_HOME="$PWD" XDG_STATE_HOME="$PWD" \
       x86sim serve run --listen 127.0.0.1:7380 --require-token >hub.state 2>&1
   '';
 in {
@@ -36,10 +36,10 @@ in {
         Type = "exec";
         ExecStart = "${runHub}";
         UMask = "0077";
-        RuntimeDirectory = "harbor-x86sim";
+        RuntimeDirectory = "harbor-x86sim-hub";
         RuntimeDirectoryMode = "0700";
         RuntimeDirectoryPreserve = "no";
-        WorkingDirectory = "%t/harbor-x86sim";
+        WorkingDirectory = "%t/harbor-x86sim-hub";
         StandardOutput = "null";
         StandardError = "null";
         Restart = "on-failure";

@@ -1,7 +1,6 @@
 {
   pkgs,
   harborX86sim,
-  sdkRelativePath ? "swiftpm/swift-sdks/darwin.artifactbundle/Developer/Platforms/iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator.sdk",
 }: let
   inherit (pkgs.llvmPackages) clang-unwrapped llvm lld;
   target = "aarch64-apple-ios-sim";
@@ -31,7 +30,7 @@ in
       CARGO_TARGET_AARCH64_APPLE_IOS_SIM_LINKER = "${cc}/bin/${target}-clang";
 
       shellHook = ''
-        export SDKROOT="''${XDG_CONFIG_HOME:-$HOME/.config}/harbor/x86sim/"${pkgs.lib.escapeShellArg sdkRelativePath}
+        export SDKROOT="''${XDG_CONFIG_HOME:-$HOME/.config}/harbor/x86sim/"${pkgs.lib.escapeShellArg harborX86sim.sdkRelativePath}
         export IPHONEOS_DEPLOYMENT_TARGET="''${IPHONEOS_DEPLOYMENT_TARGET:-15.0}"
         export CFLAGS_aarch64_apple_ios_sim="--target=arm64-apple-ios''${IPHONEOS_DEPLOYMENT_TARGET}-simulator"
         export CXXFLAGS_aarch64_apple_ios_sim="$CFLAGS_aarch64_apple_ios_sim"

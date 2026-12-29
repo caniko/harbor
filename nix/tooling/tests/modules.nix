@@ -386,7 +386,7 @@ in
     && lib.elem self.packages.${system}.harbor-x86sim simulator.config.home.packages
     && !(simulator.config.systemd.user.services ? harbor-x86sim-hub)
     && hub.config.services.harbor-x86sim-hub.package == self.packages.${system}.harbor-x86sim
-    && hub.config.systemd.user.services.harbor-x86sim-hub.Service.RuntimeDirectory == "harbor-x86sim"
+    && hub.config.systemd.user.services.harbor-x86sim-hub.Service.RuntimeDirectory == "harbor-x86sim-hub"
     && lib.elem cadPackage cad.config.home.packages
     && lib.any (lib.hasPrefix "${cadPackage}/bin/harbor-cad worker") cad.config.systemd.user.services.harbor-cad.Service.ExecStart
     && cad.config.programs.harbor.mcp.servers.blender.enabled == false

@@ -5,6 +5,7 @@ wrapper=$(dirname -- "$0")/harbor-x86sim.sh
 root=$(mktemp -d)
 trap 'rm -rf -- "$root"' EXIT
 export HOME=$root/home raw_root=$root/raw package_version=1.0.0
+export sdk_relative_path=swiftpm/test.sdk
 export XDG_DATA_HOME=$root/data XDG_CONFIG_HOME=$root/config XDG_CACHE_HOME=$root/cache
 export X86SIM_DATA=$root/ordinary SWIFTLY_HOME_DIR=$root/ordinary SDKROOT=$root/ordinary
 export PATH=$raw_root/bin:$PATH trace=$root/trace
@@ -41,14 +42,16 @@ case "$*" in
             jq -cn --arg path "$X86SIM_DATA/var/device-a64-test-phone" --arg state "${phone_state-off}" \
                 '{schema:1,phones:[{id:"device-a64-test-phone",path:$path,name:"Test Phone",model:"Phone",os:"iOS 18",state:$state,kind:"simulator"}]}'
         else echo '{"schema":1,"phones":[]}'; fi ;;
-    'device create --model Phone Test Phone'|'device create --model Phone --ios 22A1 Test Phone')
+    'device create --model Phone --ios 22A1 Test Phone')
         [[ ${!#} == 'Test Phone' ]] || exit 2
         dev=$X86SIM_DATA/var/device-a64-test-phone
         mkdir -p "$dev"
         printf 'SIMULATOR_UDID=ABCDE123-1234-1234-1234-000000000000\n' > "$dev/sim.env"
         echo "ios-18.0-${selected_build-22A1}-arm64" > "$dev/runtime"
         printf 'cache progress\n%s\n' "$dev" ;;
-    'serve status') echo secret-marker; exit "${serve_rc-0}" ;;
+    'serve status')
+        [[ -f $XDG_RUNTIME_DIR/x86sim-serve.json ]] || exit 99
+        echo secret-marker; exit "${serve_rc-0}" ;;
     'dev setup '*|'runtime fetch '*) echo secret-marker; exit "${setup_rc-0}" ;;
     *) exit 99 ;;
 esac
@@ -124,6 +127,9 @@ inventory='{"schema":1,"phones":[{"id":"device-a64-test","path":"/outside","stat
 check '. == {schema:1,error:"failed"}'
 run 2 device create --name Phone --model Phone --runtime 22A1
 run 2 device create --name Phone --model Phone --json
+run 2 device create --model Phone --name 'Test Phone'
+check '. == {schema:1,error:"invalid_request"}'
+[[ ! -s $trace ]] || bad 'unpinned create reached payload'
 run 3 setup runtime --build 22A1
 if [[ -s $trace ]]; then bad 'unauthorized runtime request reached payload'; fi
 run 2 setup runtime --build latest
@@ -150,9 +156,8 @@ chmod 0600 "$cred"
 run 0 setup runtime --build 22A1
 [[ $(tail -1 "$trace") == 'live runtime fetch 22A1' ]] || bad 'runtime build selection'
 setup_rc=42 run 1 setup runtime --build 22A1
-run 0 device create --model Phone --name 'Test Phone'
-check '.device.udid == "abcde123-1234-1234-1234-000000000000" and .device.abi == "x86_64" and .device.provider == "x86sim"'
 run 0 device create --name 'Test Phone' --model Phone --runtime 22A1 --json
+check '.device.udid == "abcde123-1234-1234-1234-000000000000" and .device.abi == "x86_64" and .device.provider == "x86sim"'
 check '.device.runtime == "22A1" and .device.state == "stopped"'
 grep -qx 'live device create --model Phone --ios 22A1 Test Phone' "$trace" || bad 'missing runtime selector'
 phone_state=running run 0 device list --json
@@ -171,10 +176,16 @@ cat > "$root/assert-env" <<'CHILD'
    $SWIFTLY_HOME_DIR == "$X86SIM_DATA/toolchain" && -z ${SDKROOT-} && $2 == "* ;" ]] && exit 27
 CHILD
 run 27 exec -- bash "$root/assert-env" "$root" '* ;'
+sdk=$XDG_CONFIG_HOME/harbor/x86sim/$sdk_relative_path
+mkdir -p "$sdk/usr/lib"
+touch "$sdk/usr/lib/libSystem.tbd"
+run 0 exec -- printenv SDKROOT
+[[ $(<"$root/out") == "$sdk" ]] || bad 'exec lost managed SDK'
 run 23 exec -- x86sim device create --name update --model Phone --runtime 22A1 --json
 run 24 exec -- x86sim install 'My App.app'
 [[ ! -e $root/ordinary && ! -e $HOME ]] || bad 'ordinary state modified'
-echo '{}' > "$root/run/harbor-x86sim/x86sim-serve.json"
+mkdir "$root/run/harbor-x86sim-hub"
+echo '{}' > "$root/run/harbor-x86sim-hub/x86sim-serve.json"
 serve_rc=1 run 3 hub status --json
 check '.hubReady == false and .blockers == ["hub"]'
 run 0 doctor --json

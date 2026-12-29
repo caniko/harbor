@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 umask 077
-: "${raw_root:?}" "${package_version:?}" "${integrity:?}"
+: "${raw_root:?}" "${package_version:?}" "${integrity:?}" "${sdk_relative_path:?}"
 
 fail() {
     local code
@@ -58,12 +58,8 @@ case $op in
                     esac
                     shift
                 done
-                [[ -n $name && -n $model ]] || fail 2
-                # The short form selects the upstream default. The pinned form needs both flags.
-                [[ ( -z $build && -z $format ) || ( -n $build && -n $format ) ]] || fail 2
-                set -- create --model "$model"
-                if [[ -n $build ]]; then set -- "$@" --ios "$build"; fi
-                set -- "$@" "$name" ;;
+                [[ -n $name && -n $model && -n $build && -n $format ]] || fail 2
+                set -- create --model "$model" --ios "$build" "$name" ;;
             *) fail 2 ;;
         esac ;;
     hub) [[ $# == 2 && $1 == status && $2 == --json ]] || fail 2 ;;
@@ -128,27 +124,35 @@ fi
 if [[ $op == setup && $1 == runtime && ! -s $credentials ]]; then fail 3; fi
 
 raw=("$raw_root/bin/x86sim")
-if [[ $offline == yes ]]; then raw=(unshare --user --map-current-user --net -- "${raw[@]}"); fi
-probe() (
-    # Even read-only upstream commands create scratch and graphics caches.
-    if [[ $offline == yes ]]; then
-        scratch=$(mktemp -d) || exit 1
+case $op in
+    doctor|hub|list)
+        # The launcher prepares links and locks even for status commands. Give
+        # it a disposable view, retaining live runtime, SDK and device reads.
+        scratch=$(mktemp -d) || fail 1
         trap 'rm -rf -- "$scratch"' EXIT
-        export HOME=$scratch XDG_DATA_HOME=$scratch/data XDG_CACHE_HOME=$scratch/cache
-        export XDG_CONFIG_HOME=$scratch/config XDG_STATE_HOME=$scratch/state
-        unset X86SIM_DATA X86SIM_CACHE X86SIM_CONFIG X86SIM_CREDENTIALS
-        cd "$scratch" || exit 1
-    fi
-    "${raw[@]}" "$@"
-)
+        cd "$scratch" || fail 1
+        export X86SIM_CACHE=$scratch/cache XDG_CACHE_HOME=$scratch/cache
+        if [[ $offline == yes || ! -d $data ]]; then
+            data=$scratch/data
+            export X86SIM_DATA=$data XDG_DATA_HOME=$data HOME=$data/home XDG_STATE_HOME=$data/state
+            export SWIFTLY_HOME_DIR=$data/toolchain SWIFTLY_BIN_DIR=$data/toolchain/bin
+        else
+            raw=(bwrap --dev-bind / / --overlay-src "$data" --tmp-overlay "$data" -- "${raw[@]}")
+        fi
+        if [[ $offline == yes ]]; then
+            export X86SIM_CONFIG=$scratch/config XDG_CONFIG_HOME=$scratch/config
+            unset X86SIM_CREDENTIALS
+            raw=(unshare --user --map-current-user --net -- "${raw[@]}")
+        fi ;;
+esac
 verify_package() {
     local version rc=0
     (cd "$raw_root" && sha256sum --status -c "$integrity") || return 1
     # The FHS version probe verifies the pinned payload tree and native launcher.
-    version=$(probe --version) || return 1
+    version=$("${raw[@]}" --version) || return 1
     [[ $version == "x86Sim $package_version" ]] || return 1
     # v0.23 exits 1 on aggregate failure (including no installed runtime).
-    report=$(probe check --json) || rc=$?
+    report=$("${raw[@]}" check --json) || rc=$?
     ((rc <= 1)) || return 1
     jq -se '
         def passes($name): [.checks[] | select(.name == $name) | .level] == ["ok"];
@@ -198,7 +202,7 @@ devices() {
     jq -cse --arg action "$1" --arg build "${build-}" '
         select(length == (unique_by(.udid) | length))
         | if $action == "create" then
-            select(length == 1 and .[0].state == "stopped" and ($build == "" or .[0].runtime == $build))
+            select(length == 1 and .[0].state == "stopped" and .[0].runtime == $build)
             | {schema:1,device:.[0]}
           else {schema:1,devices:.} end
     ' <<< "$result" 2>/dev/null || return 1
@@ -216,6 +220,9 @@ case $op in
 esac
 case $op in
     exec)
+        if [[ -f $config/$sdk_relative_path/usr/lib/libSystem.tbd ]]; then
+            export SDKROOT=$config/$sdk_relative_path
+        fi
         export PATH=$raw_root/bin:$data/x86sim-dev/swift/usr/bin:$data/home/.local/bin:$SWIFTLY_BIN_DIR:$PATH
         shopt -s execfail
         exec -- "$@" || fail 1 ;;
@@ -268,10 +275,11 @@ if [[ $package == ok && $offline == no ]]; then
     fi
     # The server records its chosen loopback port and token privately. Let
     # the matching CLI interpret that state; never expose its diagnostic output.
-    server=$XDG_RUNTIME_DIR/x86sim-serve.json
-    if [[ -f $server && ! -L $server && -O $server ]]; then
+    hub_dir=$runtime/harbor-x86sim-hub
+    server=$hub_dir/x86sim-serve.json
+    if private_dir "$hub_dir" && [[ -f $server && ! -L $server && -O $server ]]; then
         rc=0
-        "${raw[@]}" serve status >/dev/null 2>&1 || rc=$?
+        XDG_RUNTIME_DIR=$hub_dir "${raw[@]}" serve status >/dev/null 2>&1 || rc=$?
         case $rc in 0) hub=ok ;; 1) hub=unavailable ;; *) hub=failed ;; esac
     fi
 fi
