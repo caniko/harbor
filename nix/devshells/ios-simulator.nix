@@ -14,9 +14,9 @@
       exec ${command} "$@"
     '';
   compiler = tool:
-    wrapper tool ''${clang-unwrapped}/bin/${tool} \
-      --target="arm64-apple-ios''${IPHONEOS_DEPLOYMENT_TARGET}-simulator" \
-      -isysroot "$SDKROOT" -fuse-ld=${pkgs.lib.getBin lld}/bin/ld64.lld'';
+    wrapper tool ''      ${clang-unwrapped}/bin/${tool} \
+            --target="arm64-apple-ios''${IPHONEOS_DEPLOYMENT_TARGET}-simulator" \
+            -isysroot "$SDKROOT" -fuse-ld=${pkgs.lib.getBin lld}/bin/ld64.lld'';
   cc = compiler "clang";
   cxx = compiler "clang++";
   ar = wrapper "ar" "${pkgs.lib.getBin llvm}/bin/llvm-ar";
