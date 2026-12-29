@@ -6,7 +6,7 @@
 }: let
   cfg = config.services.harbor-x86sim-hub;
   runHub = pkgs.writeShellScript "harbor-x86sim-hub" ''
-    # Keep provisioning visible to Harbor, but give the server a transient home.
+    # Keep the managed HOME for .local/bin tools; only hub state is transient.
     # Its startup output may contain both the selected fallback port and a token.
     exec ${pkgs.coreutils}/bin/env -i \
       PATH="${pkgs.coreutils}/bin" HOME="$HOME" XDG_RUNTIME_DIR="$XDG_RUNTIME_DIR" \
@@ -14,7 +14,7 @@
       XDG_CONFIG_HOME="''${XDG_CONFIG_HOME:-$HOME/.config}" \
       XDG_CACHE_HOME="''${XDG_CACHE_HOME:-$HOME/.cache}" \
       ${lib.getExe' cfg.package "harbor-x86sim"} exec -- \
-      ${pkgs.coreutils}/bin/env HOME="$PWD" XDG_RUNTIME_DIR="$PWD" XDG_STATE_HOME="$PWD" \
+      ${pkgs.coreutils}/bin/env XDG_RUNTIME_DIR="$PWD" XDG_STATE_HOME="$PWD" \
       x86sim serve run --listen 127.0.0.1:7380 --require-token >hub.state 2>&1
   '';
 in {

@@ -139,6 +139,16 @@ in
     ${cli} exec -- ${shell.CC_aarch64_apple_ios_sim} --version > clang.txt
     grep -q 'clang version' clang.txt
 
+    # AssetKit resolves these converters on the native launcher's FHS PATH.
+    ${cli} exec -- /bin/sh -ec '
+      export PATH=/usr/bin:/bin
+      echo "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"1\" height=\"1\"/>" |
+        rsvg-convert --format=pdf > asset.pdf
+      pdftocairo -png -singlefile asset.pdf asset
+      test -s asset.png
+      command -v heif-dec || command -v heif-convert
+    '
+
     # Like downloaded Swift, this ELF needs a conventional Linux loader.
     swift="$data/x86sim-dev/swift/usr/bin/swift"
     install -Dm755 ${pkgs.bash}/bin/bash "$swift"

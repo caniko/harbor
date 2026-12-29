@@ -135,6 +135,9 @@
         bzip2
         libxml2
         libxslt
+        (lib.getBin librsvg)
+        (lib.getBin poppler-utils)
+        (lib.getBin libheif)
         libedit
         ncurses
         sqlite
