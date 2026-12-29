@@ -16,13 +16,18 @@
       *) echo 'x86sim: only unprivileged userns Darling is supported' >&2; exit 2 ;;
     esac
     export X86SIM_DARLING_MODE=userns A64_PREFIX_HEAL=0
-    # The native CLI accepts nested commands (including serve and aot setup).
+    # Inspect the command path, not operands such as a device named "update".
+    skipValue=false
     for arg in "$@"; do
+      if $skipValue; then skipValue=false; continue; fi
       case "$arg" in
         update|upgrade|self-update|self-install|--update|--self-update|--self-install|install-desktop|uninstall-desktop|--install-desktop)
           echo 'x86sim: updates and desktop installation are disabled by Harbor' >&2; exit 2 ;;
         install-darling|darling-install|install-missing|--install-darling)
           echo 'x86sim: privileged installation is disabled by Harbor' >&2; exit 2 ;;
+        --jc|--device) skipValue=true ;;
+        -*|aot|setup|serve|dev|self) ;;
+        *) break ;;
       esac
     done
 

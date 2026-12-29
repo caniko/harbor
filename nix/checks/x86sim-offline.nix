@@ -29,7 +29,7 @@ in
     inspect() {
       local result=$1 expected=$2 status=0
       shift 2
-      ${pkgs.strace}/bin/strace -f -qq -o probes -e trace=socket,execve \
+      ${pkgs.strace}/bin/strace -f -qq -s 256 -o probes -e trace=socket,execve,unshare \
         ${cli} "$@" --json > "$result" || status=$?
       test "$status" = "$expected" || { cat "$result" >&2; exit 1; }
       if grep -Eq 'socket\(AF_INET|"(serve|setup|fetch|update|start)"' probes; then
@@ -39,6 +39,17 @@ in
       test "$(wc -l < "$result")" = 1
     }
     inspect doctor.json 0 doctor --offline
+    # Both FHS launches must inherit a successfully isolated network namespace.
+    # Match the unshare and execve in the same process, not merely a quiet trace.
+    awk '
+      /unshare\(.*CLONE_NEWNET.*\) += 0$/ { isolated[$1] = 1 }
+      index($0, "execve(\"${lib.getExe x86sim}\",") && / = 0$/ {
+        if (!isolated[$1]) exit 1
+        if (index($0, "\"--version\"")) version++
+        if (index($0, "\"check\", \"--json\"")) checks++
+      }
+      END { if (version != 1 || checks != 1) exit 1 }
+    ' probes
     test ! -e "$XDG_DATA_HOME/harbor"
     test ! -e "$XDG_CACHE_HOME/harbor"
     test ! -e "$XDG_CONFIG_HOME/harbor"
@@ -85,6 +96,14 @@ in
     status=0
     ${cli} exec -- x86sim update || status=$?
     test "$status" = 2
+    # Exercise the real FHS guard; the wrapper fixture alone cannot catch
+    # overmatching a device name or allowing a nested installer.
+    ${lib.getExe x86sim} device create --help --name update > /dev/null
+    for args in "update" "aot update" "aot setup install-missing"; do
+      status=0
+      ${lib.getExe x86sim} $args || status=$?
+      test "$status" = 2
+    done
     test ! -e "$XDG_RUNTIME_DIR/harbor-x86sim/hub.sock"
     noOpt
     touch "$out"
