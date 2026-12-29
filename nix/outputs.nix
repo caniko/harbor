@@ -146,6 +146,7 @@ inputs @ {
     }
     // nixlib.optionalAttrs (system == "x86_64-linux") {
       open-pencil-desktop = pkgs.callPackage ./packages/open-pencil-desktop {};
+      x86sim = import ./packages/x86sim {inherit pkgs;};
     }
     // import ./packages/freecad-mcp {inherit pkgs;}
     // nixlib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux (import ./packages/blender-mcp {inherit pkgs;});

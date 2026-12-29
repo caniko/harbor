@@ -1,0 +1,9 @@
+{
+  "version": "0.23.0",
+  "rev": "6f5f799262bb87d4187921adf78808625ace73f8",
+  "artifact": "x86sim-0.23.0-x86_64.AppImage",
+  "appimageSha256": "dc730a082366cd5635f790762488affe5aab504658378d34ac37ac74b9528466",
+  "squashfsOffset": 944632,
+  "payloadSha256": "9509b7169cec769fd4279e71e26a64fe7f858a34639c601a8b022eb8328e0efa",
+  "launcherSha256": "fe1615eac257cdeceb0763d9a470d56fef8705d20ddc356c931dec32ea19efa4"
+}
