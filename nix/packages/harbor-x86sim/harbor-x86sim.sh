@@ -61,9 +61,9 @@ case $op in
                 [[ -n $name && -n $model ]] || fail 2
                 # The short form selects the upstream default. The pinned form needs both flags.
                 [[ ( -z $build && -z $format ) || ( -n $build && -n $format ) ]] || fail 2
-                set -- create --name "$name" --model "$model"
-                if [[ -n $build ]]; then set -- "$@" --runtime "$build"; fi
-                set -- "$@" --json ;;
+                set -- create --model "$model"
+                if [[ -n $build ]]; then set -- "$@" --ios "$build"; fi
+                set -- "$@" "$name" ;;
             *) fail 2 ;;
         esac ;;
     hub) [[ $# == 2 && $1 == status && $2 == --json ]] || fail 2 ;;
@@ -110,7 +110,6 @@ export SWIFTLY_HOME_DIR=$data/toolchain SWIFTLY_BIN_DIR=$data/toolchain/bin
 dirs=("$data" "$cache" "$config" "$HOME" "$XDG_STATE_HOME" "$SWIFTLY_HOME_DIR" "$SWIFTLY_BIN_DIR")
 if [[ -n $runtime ]]; then
     export XDG_RUNTIME_DIR=$runtime/harbor-x86sim
-    export X86SIM_HUB_SOCKET=$XDG_RUNTIME_DIR/hub.sock
     dirs+=("$XDG_RUNTIME_DIR")
 else
     unset XDG_RUNTIME_DIR
@@ -163,20 +162,45 @@ verify_package() {
 
 # Project only contract fields. Raw diagnostics may contain authorization or signed URLs.
 devices() {
-    local result
-    result=$("${raw[@]}" device "$@" 2>/dev/null) || return $?
-    jq -cse --arg action "$1" '
-        def record:
-            {udid, name, model, runtime, state, abi: (.abi // "x86_64"), provider: (.provider // "x86sim")}
-            | if (all(.[]; type == "string" and length > 0)
-                  and (.udid | test("\\A[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\\z"))
-                  and .abi == "x86_64" and .provider == "x86sim"
-                  and (.state == "running" or .state == "stopped" or .state == "unavailable"))
-              then .udid |= ascii_downcase else error("invalid device") end;
-        select(length == 1) | .[0] | select(.schema == 1)
-        | if $action == "create" then {schema:1, device:(.device | record | select(.state == "stopped"))}
-          else select(.phones | type == "array") | {schema:1, devices:(.phones | map(record))}
-               | select((.devices | length) == (.devices | unique_by(.udid) | length)) end
+    local created='' result records phone path
+    if [[ $1 == create ]]; then
+        created=$("${raw[@]}" device "$@" 2>/dev/null) || return $?
+        # A first-time cache build can print progress before the directory.
+        created=${created##*$'\n'}
+        [[ -n $created ]] || return 1
+    fi
+    result=$("${raw[@]}" device list --json 2>/dev/null) || return $?
+    records=$(jq -cse --arg created "$created" '
+        select(length == 1) | .[0] | select(.schema == 1 and (.phones | type == "array"))
+        | [.phones[] | select(.kind != "retail" and ($created == "" or .path == $created))]
+        | select($created == "" or length == 1)
+    ' <<< "$result" 2>/dev/null) || return 1
+    # Never source sim.env. Read only the identity and selected runtime marker
+    # from direct children of the private device directory.
+    result=$(jq -c '.[]' <<< "$records" | while IFS= read -r phone; do
+        path=$(jq -er --arg root "$data/var/" '
+            select(.id | test("\\Adevice-a64[^/\\x00-\\x1f]*\\z"))
+            | select(.path == $root + .id) | .path
+        ' <<< "$phone") || exit 1
+        [[ -d $path && ! -L $path && -f $path/sim.env && ! -L $path/sim.env &&
+           -f $path/runtime && ! -L $path/runtime ]] || exit 1
+        jq -ce --rawfile env "$path/sim.env" --rawfile marker "$path/runtime" '
+            [$env | split("\n")[] | select(startswith("SIMULATOR_UDID=")) | ltrimstr("SIMULATOR_UDID=")] as $ids
+            | select(($ids | length) == 1 and ($ids[0] | test("\\A[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\\z")))
+            | ($marker | capture("\\A[^/\\n-]+-[^-\\n]+-(?<build>[A-Za-z0-9._]+)-arm64\\n?\\z")) as $runtime
+            | {udid:($ids[0] | ascii_downcase),name,model,runtime:$runtime.build,
+               state:(if .state == "off" then "stopped"
+                      elif .state == "running" or .state == "on" or .state == "booted" then "running"
+                      else "unavailable" end),abi:"x86_64",provider:"x86sim"}
+            | select(all(.[]; type == "string" and length > 0))
+        ' <<< "$phone" || exit 1
+    done) 2>/dev/null || return 1
+    jq -cse --arg action "$1" --arg build "${build-}" '
+        select(length == (unique_by(.udid) | length))
+        | if $action == "create" then
+            select(length == 1 and .[0].state == "stopped" and ($build == "" or .[0].runtime == $build))
+            | {schema:1,device:.[0]}
+          else {schema:1,devices:.} end
     ' <<< "$result" 2>/dev/null || return 1
 }
 
@@ -192,13 +216,20 @@ case $op in
 esac
 case $op in
     exec)
-        export PATH=$raw_root/bin:$SWIFTLY_BIN_DIR:$PATH
+        export PATH=$raw_root/bin:$data/x86sim-dev/swift/usr/bin:$data/home/.local/bin:$SWIFTLY_BIN_DIR:$PATH
         shopt -s execfail
         exec -- "$@" || fail 1 ;;
     setup)
-        if [[ $1 == runtime ]]; then set -- runtime fetch "$3"; else set -- dev setup "$@"; fi
-        "${raw[@]}" "$@" >/dev/null 2>&1 || fail "$?"
-        exit 0 ;;
+        if [[ $1 == toolchain ]]; then
+            # The installer also checks the SDK, which is provisioned separately.
+            rc=0
+            "${raw[@]}" dev setup toolchain >/dev/null 2>&1 || rc=$?
+            ((rc <= 1)) || fail "$rc"
+        else
+            if [[ $1 == runtime ]]; then set -- runtime fetch "$3"; else set -- dev setup "$@"; fi
+            "${raw[@]}" "$@" >/dev/null 2>&1 || fail "$?"
+            exit 0
+        fi ;;
     list|create) devices "$@" || fail "$?"; exit 0 ;;
 esac
 
@@ -223,6 +254,10 @@ if [[ $package == ok && $offline == no ]]; then
     else
         toolchain=failed sdk=failed
     fi
+    if [[ $op == setup ]]; then
+        [[ $toolchain == ok ]] || fail 1
+        exit 0
+    fi
     if jq -e 'any(.checks[]; .name == "Runtimes" and .level == "ok")' <<< "$report" >/dev/null; then
         sim=ok
     fi
@@ -231,16 +266,13 @@ if [[ $package == ok && $offline == no ]]; then
         devices list --json >/dev/null || rc=$?
         case $rc in 0) ;; 3) sim=unavailable ;; *) sim=failed ;; esac
     fi
-    if [[ -S $X86SIM_HUB_SOCKET ]]; then
+    # The server records its chosen loopback port and token privately. Let
+    # the matching CLI interpret that state; never expose its diagnostic output.
+    server=$XDG_RUNTIME_DIR/x86sim-serve.json
+    if [[ -f $server && ! -L $server && -O $server ]]; then
         rc=0
-        answer=$("${raw[@]}" hub status --json 2>/dev/null) || rc=$?
-        if ((rc == 3)); then hub=unavailable
-        elif ((rc != 0)); then hub=failed
-        else
-            hub=$(jq -ser 'select(length == 1) | .[0] | select(.schema == 1)
-                | if .hubReady == true then "ok" elif .hubReady == false then "unavailable" else "failed" end' \
-                <<< "$answer" 2>/dev/null) || hub=failed
-        fi
+        "${raw[@]}" serve status >/dev/null 2>&1 || rc=$?
+        case $rc in 0) hub=ok ;; 1) hub=unavailable ;; *) hub=failed ;; esac
     fi
 fi
 

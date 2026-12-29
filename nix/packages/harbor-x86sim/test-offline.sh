@@ -36,10 +36,19 @@ case "$*" in
             "${schema-2}" "${tool-ok}" "${xtool_state-ok}" "$packages" "${sdk_state-ok}"
         exit "${status_rc-0}" ;;
     'device list --json')
-        if [[ -v inventory ]]; then echo "$inventory"; else echo '{"schema":1,"phones":[]}'; fi ;;
-    'device create --name Test Phone --model Phone'*' --json')
-        echo '{"schema":1,"device":{"name":"Test Phone","model":"Phone","runtime":"22A1","state":"stopped","udid":"ABCDE123-1234-1234-1234-000000000000","extra":"secret-marker"}}' ;;
-    'hub status --json') echo '{"schema":1,"hubReady":true}' ;;
+        if [[ -v inventory ]]; then echo "$inventory"
+        elif [[ -d $X86SIM_DATA/var/device-a64-test-phone ]]; then
+            jq -cn --arg path "$X86SIM_DATA/var/device-a64-test-phone" --arg state "${phone_state-off}" \
+                '{schema:1,phones:[{id:"device-a64-test-phone",path:$path,name:"Test Phone",model:"Phone",os:"iOS 18",state:$state,kind:"simulator"}]}'
+        else echo '{"schema":1,"phones":[]}'; fi ;;
+    'device create --model Phone Test Phone'|'device create --model Phone --ios 22A1 Test Phone')
+        [[ ${!#} == 'Test Phone' ]] || exit 2
+        dev=$X86SIM_DATA/var/device-a64-test-phone
+        mkdir -p "$dev"
+        printf 'SIMULATOR_UDID=ABCDE123-1234-1234-1234-000000000000\n' > "$dev/sim.env"
+        echo "ios-18.0-${selected_build-22A1}-arm64" > "$dev/runtime"
+        printf 'cache progress\n%s\n' "$dev" ;;
+    'serve status') echo secret-marker; exit "${serve_rc-0}" ;;
     'dev setup '*|'runtime fetch '*) echo secret-marker; exit "${setup_rc-0}" ;;
     *) exit 99 ;;
 esac
@@ -111,12 +120,12 @@ schema=1 run 1 doctor --json
 inventory='{"schema":2,"phones":[]}' run 1 doctor --json
 run 0 device list --json
 check '. == {schema:1,devices:[]}'
-inventory='{"schema":1,"phones":[{"udid":"abcde123-1234-1234-1234-000000000000\ninvalid","name":"n","model":"m","runtime":"22A1","state":"stopped"}]}' run 1 device list --json
+inventory='{"schema":1,"phones":[{"id":"device-a64-test","path":"/outside","state":"off"}]}' run 1 device list --json
 check '. == {schema:1,error:"failed"}'
 run 2 device create --name Phone --model Phone --runtime 22A1
 run 2 device create --name Phone --model Phone --json
 run 3 setup runtime --build 22A1
-if grep -q ' setup ' "$trace"; then bad 'unauthorized download'; fi
+if [[ -s $trace ]]; then bad 'unauthorized runtime request reached payload'; fi
 run 2 setup runtime --build latest
 run 2 setup sdk --xip "$root/missing"
 run 2 exec -- x86sim update
@@ -126,7 +135,10 @@ run 2 exec -- x86sim --verbose self install
 [[ ! -s $trace && ! -e $root/data ]] || bad 'invalid request touched state'
 
 run 0 setup toolchain
-[[ ! -s $root/out && $(tail -1 "$trace") == 'live dev setup toolchain' ]] || bad 'toolchain setup'
+if [[ -s $root/out ]] || ! grep -qx 'live dev setup toolchain' "$trace"; then bad 'toolchain setup'; fi
+setup_rc=1 sdk_state=missing omit_packages=yes run 0 setup toolchain
+setup_rc=1 xtool_state=missing sdk_state=missing run 1 setup toolchain
+setup_rc=0 tool=failed run 1 setup toolchain
 touch "$root/Xcode archive.xip"
 run 0 setup sdk --xip "$root/Xcode archive.xip"
 cred=$XDG_CONFIG_HOME/harbor/x86sim/credentials
@@ -141,6 +153,18 @@ setup_rc=42 run 1 setup runtime --build 22A1
 run 0 device create --model Phone --name 'Test Phone'
 check '.device.udid == "abcde123-1234-1234-1234-000000000000" and .device.abi == "x86_64" and .device.provider == "x86sim"'
 run 0 device create --name 'Test Phone' --model Phone --runtime 22A1 --json
+check '.device.runtime == "22A1" and .device.state == "stopped"'
+grep -qx 'live device create --model Phone --ios 22A1 Test Phone' "$trace" || bad 'missing runtime selector'
+phone_state=running run 0 device list --json
+check '.devices == [{name:"Test Phone",model:"Phone",runtime:"22A1",state:"running",udid:"abcde123-1234-1234-1234-000000000000",abi:"x86_64",provider:"x86sim"}]'
+selected_build=22A2 run 1 device create --name 'Test Phone' --model Phone --runtime 22A1 --json
+data=$XDG_DATA_HOME/harbor/x86sim
+mkdir -p "$data/x86sim-dev/swift/usr/bin" "$data/home/.local/bin"
+printf '#!/usr/bin/env bash\nexit 25\n' > "$data/x86sim-dev/swift/usr/bin/swift"
+printf '#!/usr/bin/env bash\nexit 26\n' > "$data/home/.local/bin/xtool"
+chmod +x "$data/x86sim-dev/swift/usr/bin/swift" "$data/home/.local/bin/xtool"
+run 25 exec -- swift --version
+run 26 exec -- xtool --version
 cat > "$root/assert-env" <<'CHILD'
 [[ $X86SIM_DATA == "$1/data/harbor/x86sim" && $X86SIM_CACHE == "$1/cache/harbor/x86sim" &&
    $XDG_CONFIG_HOME == "$1/config/harbor/x86sim" && $XDG_RUNTIME_DIR == "$1/run/harbor-x86sim" &&
@@ -150,7 +174,9 @@ run 27 exec -- bash "$root/assert-env" "$root" '* ;'
 run 23 exec -- x86sim device create --name update --model Phone --runtime 22A1 --json
 run 24 exec -- x86sim install 'My App.app'
 [[ ! -e $root/ordinary && ! -e $HOME ]] || bad 'ordinary state modified'
-python3 -c 'import socket, sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "$root/run/harbor-x86sim/hub.sock"
+echo '{}' > "$root/run/harbor-x86sim/x86sim-serve.json"
+serve_rc=1 run 3 hub status --json
+check '.hubReady == false and .blockers == ["hub"]'
 run 0 doctor --json
 check '.blockers == [] and .hubReady'
 sdk_state=missing run 0 hub status --json

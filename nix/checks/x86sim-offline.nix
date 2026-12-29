@@ -104,7 +104,19 @@ in
       ${lib.getExe x86sim} $args || status=$?
       test "$status" = 2
     done
-    test ! -e "$XDG_RUNTIME_DIR/harbor-x86sim/hub.sock"
+    test ! -e "$XDG_RUNTIME_DIR/harbor-x86sim/x86sim-serve.json"
+    # Check the real toolchain prerequisites, not the builder's host packages.
+    unset PKG_CONFIG_PATH
+    ${lib.getExe x86sim} dev status --json > dev.json
+    jq -e '[.pieces[] | select(.id == "packages") | .state] == ["ok"]' dev.json
+
+    # Exercise upstream's real device parser, metadata writer and inventory
+    # without fetching an Apple image or booting a device.
+    mkdir -p "$XDG_DATA_HOME/harbor/x86sim/runtimes/ios-26.1-23B1-arm64/RuntimeRoot"
+    ${cli} device create --model "iPhone 17 Pro" --name "Test Phone" --runtime 23B1 --json > created.json
+    ${cli} device list --json > devices.json
+    jq -es '.[0].device as $d | $d.name == "Test Phone" and $d.runtime == "23B1" and
+      $d.state == "stopped" and ($d.udid | length == 36) and .[1].devices == [$d]' created.json devices.json
     noOpt
     touch "$out"
   ''

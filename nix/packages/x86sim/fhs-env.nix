@@ -111,6 +111,10 @@ in
         cmake
         ninja
         pkg-config
+        libimobiledevice
+        libimobiledevice-glue
+        libplist
+        libusbmuxd
         libx11
         libxext
         libxrender

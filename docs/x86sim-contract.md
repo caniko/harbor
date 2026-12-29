@@ -21,8 +21,8 @@ harbor-x86sim exec -- COMMAND [ARG...]
 ```
 
 `doctor`, `device list` and `hub status` inspect only. They never install,
-start or repair anything. `--offline` forbids network access; inspect local
-files and the local hub socket only. `setup` provisions exactly the named
+start or repair anything. `--offline` verifies the package without network
+access or a live hub probe. `setup` provisions exactly the named
 component. `PATH` is a user-supplied Xcode XIP; `BUILD` is an exact runtime
 build identifier, never `latest`. Repeating setup with the same verified
 input succeeds without replacing device state. `create` registers a stopped
@@ -89,7 +89,7 @@ valid, not a probe failure.
 
 | Exit | Meaning before child execution |
 | --- | --- |
-| 0 | Requested operation satisfied; for doctor, all checks pass. |
+| 0 | Requested operation satisfied. Offline doctor requires only the package; live doctor requires all checks. |
 | 1 | Operation failed or a required prerequisite is broken. |
 | 2 | Invalid arguments or configuration. |
 | 3 | Optional provisioning needed by the operation is unavailable. |
@@ -100,10 +100,10 @@ prerequisites. A missing optional runtime must not block SDK setup.
 
 | Directory | Contents |
 | --- | --- |
-| `$XDG_DATA_HOME/harbor/x86sim/` | Installed toolchain, SDKs, runtimes and persistent devices |
+| `$XDG_DATA_HOME/harbor/x86sim/` | Installed toolchain, runtimes and persistent devices |
 | `$XDG_CACHE_HOME/harbor/x86sim/` | Disposable downloads and extraction cache |
-| `$XDG_CONFIG_HOME/harbor/x86sim/` | Configuration and separate `credentials` file |
-| `$XDG_RUNTIME_DIR/harbor-x86sim/` | Local `hub.sock`, process state and locks |
+| `$XDG_CONFIG_HOME/harbor/x86sim/` | SwiftPM SDK bundle, configuration and separate `credentials` file |
+| `$XDG_RUNTIME_DIR/harbor-x86sim/` | Private `x86sim-serve.json` for the loopback hub, process state and locks |
 
 Unset or empty data, cache and config roots default respectively to
 `$HOME/.local/share`, `$HOME/.cache` and `$HOME/.config`. Require a private,
