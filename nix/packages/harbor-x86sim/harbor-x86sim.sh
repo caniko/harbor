@@ -154,7 +154,10 @@ verify_package() {
     jq -se '
         def passes($name): [.checks[] | select(.name == $name) | .level] == ["ok"];
         length == 1 and (.[0] | .schema == 1 and passes("Programs") and
-          passes("Darling") and passes("Translator") and passes("Graphics (Vulkan)"))
+          passes("Darling") and passes("Translator") and
+          # A sandbox can have the loader but no GPU driver.
+          ([.checks[] | select(.name == "Graphics (Vulkan)") | .level] as $vk
+           | $vk == ["ok"] or $vk == ["warn"]))
     ' <<< "$report" >/dev/null
 }
 

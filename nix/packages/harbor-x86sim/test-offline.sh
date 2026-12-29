@@ -88,7 +88,7 @@ printf '\n' >> "$raw_root/bin/x86sim"
 run 1 doctor --offline --json
 [[ ! -s $trace ]] || bad 'executed mismatched launcher'
 cp "$root/original" "$raw_root/bin/x86sim"
-runtime_level=fail check_rc=1 run 0 doctor --offline --json
+vk=warn runtime_level=fail check_rc=1 run 0 doctor --offline --json
 run 2 doctor --json
 check '. == {schema:1,error:"invalid_request"}'
 export XDG_RUNTIME_DIR=$root/run

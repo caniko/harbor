@@ -41,6 +41,7 @@
     # Package inspection must not create user state or run the installer.
     case "''${1:-}" in
       version|--version|-V) exec "$X86SIM_APP/${launcher}" "$@" ;;
+      check) test -r /usr/lib/libvulkan.so.1 ;;
     esac
     X86SIM_DARLING_ID=$(cat "$X86SIM_APP/DARLING_ID")
     export X86SIM_DARLING_ID
