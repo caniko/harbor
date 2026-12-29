@@ -77,7 +77,7 @@ case $op in
             x86sim)
                 for arg in "${@:2}"; do
                     case $arg in
-                        update|upgrade|install|self|self-update|self-install|setup|--update|--self-update|--self-install) fail 2 ;;
+                        update|upgrade|self|self-update|self-install|setup|--update|--self-update|--self-install) fail 2 ;;
                         -*) continue ;;
                         *) break ;;
                     esac
@@ -207,14 +207,17 @@ if [[ $package == ok && $offline == no ]]; then
     rc=0
     status=$("${raw[@]}" dev status --json 2>/dev/null) || rc=$?
     if fields=$(jq -ser --argjson rc "$rc" '
-        def status($ids):
-            [.pieces[] | select(.id as $id | $ids | index($id)) | .state] as $states
-            | if ($states | length) != ($ids | length) then "failed"
-              elif all($states[]; . == "ok") then "ok"
-              elif all($states[]; . == "ok" or . == "missing") then "unavailable"
-              else "failed" end;
+        def states($id): [.pieces[] | select(.id == $id) | .state];
+        def status($pieces):
+            if all($pieces[]; . == ["ok"]) then "ok"
+            elif all($pieces[]; . == ["ok"] or . == ["missing"]) then "unavailable"
+            else "failed" end;
         select(length == 1) | .[0] | select(.schema == 2 and ($rc == 0 or $rc == 1))
-        | [status(["swift","xtool","packages"]),status(["sdk"])]
+        # Upstream checks build prerequisites only when xtool needs building.
+        | states("xtool") as $xtool | states("packages") as $packages
+        | [states("swift"), $xtool,
+           (if $xtool == ["ok"] and $packages == [] then empty else $packages end)] as $tools
+        | [status($tools),status([states("sdk")])]
         | @tsv' <<< "$status" 2>/dev/null); then
         read -r toolchain sdk <<< "$fields"
     else

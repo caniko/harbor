@@ -22,6 +22,7 @@ cat > "$raw_root/bin/x86sim" <<'STUB'
 set -eu
 printf '%s %s\n' "${isolated-live}" "$*" >> "$trace"
 if [[ $* == 'device create --name update --model Phone --runtime 22A1 --json' ]]; then exit 23; fi
+if [[ $1 == install && $# == 2 && $2 == 'My App.app' ]]; then exit 24; fi
 echo secret-marker >&2
 case "$*" in
     --version) echo "x86Sim ${version:-1.0.0}" ;;
@@ -29,8 +30,10 @@ case "$*" in
         printf '{"schema":1,"checks":[{"name":"Programs","level":"ok"},{"name":"Translator","level":"ok"},{"name":"Darling","level":"%s"},{"name":"Graphics (Vulkan)","level":"%s"},{"name":"Runtimes","level":"%s"}]}\n' "${ns-ok}" "${vk-ok}" "${runtime_level-ok}"
         exit "${check_rc-0}" ;;
     'dev status --json')
-        printf '{"schema":%s,"pieces":[{"id":"swift","state":"%s"},{"id":"xtool","state":"ok"},{"id":"packages","state":"ok"},{"id":"sdk","state":"%s"}],"url":"secret-marker"}\n' \
-            "${schema-2}" "${tool-ok}" "${sdk_state-ok}"
+        packages=',{"id":"packages","state":"ok"}'
+        if [[ ${omit_packages-no} == yes ]]; then packages=; fi
+        printf '{"schema":%s,"pieces":[{"id":"swift","state":"%s"},{"id":"xtool","state":"%s"}%s,{"id":"sdk","state":"%s"}],"url":"secret-marker"}\n' \
+            "${schema-2}" "${tool-ok}" "${xtool_state-ok}" "$packages" "${sdk_state-ok}"
         exit "${status_rc-0}" ;;
     'device list --json')
         if [[ -v inventory ]]; then echo "$inventory"; else echo '{"schema":1,"phones":[]}'; fi ;;
@@ -99,6 +102,10 @@ run 3 hub status --json
 check '. == {schema:1,hubReady:false,blockers:["hub"]}'
 run 3 doctor --json
 check '.buildReady and .runtimeReady and .blockers == ["hub"]'
+omit_packages=yes run 3 doctor --json
+check '.buildReady and .blockers == ["hub"]'
+omit_packages=yes xtool_state=missing run 1 doctor --json
+check '(.buildReady | not) and .checks[1].status == "failed"'
 tool=failed sdk_state=missing run 1 doctor --json
 schema=1 run 1 doctor --json
 inventory='{"schema":2,"phones":[]}' run 1 doctor --json
@@ -141,6 +148,7 @@ cat > "$root/assert-env" <<'CHILD'
 CHILD
 run 27 exec -- bash "$root/assert-env" "$root" '* ;'
 run 23 exec -- x86sim device create --name update --model Phone --runtime 22A1 --json
+run 24 exec -- x86sim install 'My App.app'
 [[ ! -e $root/ordinary && ! -e $HOME ]] || bad 'ordinary state modified'
 python3 -c 'import socket, sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "$root/run/harbor-x86sim/hub.sock"
 run 0 doctor --json
