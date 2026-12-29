@@ -12,19 +12,19 @@ export X86SIM_DATA=$root/ordinary SWIFTLY_HOME_DIR=$root/ordinary SDKROOT=$root/
 export PATH=$raw_root/bin:$PATH trace=$root/trace
 unset XDG_RUNTIME_DIR
 mkdir -p "$raw_root/bin" "$raw_root/share/x86sim"
-cat > "$raw_root/bin/unshare" <<'STUB'
+cat >"$raw_root/bin/unshare" <<'STUB'
 #!/usr/bin/env bash
 [[ $1 == --user && $2 == --map-current-user && $3 == --net && $4 == -- ]] || exit 1
 shift 4
 export isolated=yes
 exec "$@"
 STUB
-cat > "$exec_env" <<'STUB'
+cat >"$exec_env" <<'STUB'
 #!/usr/bin/env bash
 export PATH=$raw_root/bin:$HARBOR_EXEC_PATH
 exec -- "$@"
 STUB
-cat > "$raw_root/bin/x86sim" <<'STUB'
+cat >"$raw_root/bin/x86sim" <<'STUB'
 #!/usr/bin/env bash
 set -eu
 printf '%s %s\n' "${isolated-live}" "$*" >> "$trace"
@@ -71,22 +71,25 @@ STUB
 chmod +x "$raw_root/bin/"*
 export integrity=$root/integrity
 manifest=$raw_root/share/x86sim/manifest.json
-echo '{"version":"1.0.0"}' > "$manifest"
-(cd "$raw_root" && sha256sum bin/x86sim share/x86sim/manifest.json) > "$integrity"
+echo '{"version":"1.0.0"}' >"$manifest"
+(cd "$raw_root" && sha256sum bin/x86sim share/x86sim/manifest.json) >"$integrity"
 
 count=0
-bad() { printf 'FAIL %d: %s\n' "$count" "$1" >&2; exit 1; }
+bad() {
+  printf 'FAIL %d: %s\n' "$count" "$1" >&2
+  exit 1
+}
 check() { jq -es "length == 1 and (.[0] | ($1))" "$root/out" >/dev/null || bad "$1"; }
 run() {
-    local expected=$1 rc=0
-    shift
-    ((++count))
-    : > "$trace"
-    bash "$wrapper" "$@" > "$root/out" 2> "$root/err" || rc=$?
-    [[ $rc == "$expected" ]] || bad "$*: expected exit $expected, got $rc"
-    if grep -q secret-marker "$root/out" "$root/err"; then bad 'raw diagnostic leaked'; fi
-    if [[ $1 == doctor && $rc != 2 ]]; then
-        check '.schema == 1 and .version == "1.0.0" and
+  local expected=$1 rc=0
+  shift
+  ((++count))
+  : >"$trace"
+  bash "$wrapper" "$@" >"$root/out" 2>"$root/err" || rc=$?
+  [[ $rc == "$expected" ]] || bad "$*: expected exit $expected, got $rc"
+  if grep -q secret-marker "$root/out" "$root/err"; then bad 'raw diagnostic leaked'; fi
+  if [[ $1 == doctor && $rc != 2 ]]; then
+    check '.schema == 1 and .version == "1.0.0" and
             ([.checks[].id] == ["package","toolchain","sdk","runtime","hub"]) and
             all(.checks[]; .status == "ok" or .status == "unavailable" or .status == "failed") and
             (.blockers == [.checks[] | select(.status != "ok").id]) and
@@ -94,8 +97,8 @@ run() {
             (.buildReady == (.packageReady and all(.checks[1:3][]; .status == "ok"))) and
             (.runtimeReady == (.packageReady and .checks[3].status == "ok")) and
             (.hubReady == (.runtimeReady and .checks[4].status == "ok"))'
-    fi
-    if [[ $1 != setup ]] && grep -q ' setup ' "$trace"; then bad 'implicit provisioning'; fi
+  fi
+  if [[ $1 != setup ]] && grep -q ' setup ' "$trace"; then bad 'implicit provisioning'; fi
 }
 
 run 0 doctor --offline --json
@@ -106,12 +109,12 @@ ns=failed run 1 doctor --offline --json
 version=2.0.0 run 1 doctor --offline --json
 check '.checks[0].status == "failed"'
 cp "$manifest" "$root/original"
-echo '{}' > "$manifest"
+echo '{}' >"$manifest"
 run 1 doctor --offline --json
 [[ ! -s $trace ]] || bad 'executed mismatched manifest'
 cp "$root/original" "$manifest"
 cp "$raw_root/bin/x86sim" "$root/original"
-printf '\n' >> "$raw_root/bin/x86sim"
+printf '\n' >>"$raw_root/bin/x86sim"
 run 1 doctor --offline --json
 [[ ! -s $trace ]] || bad 'executed mismatched launcher'
 cp "$root/original" "$raw_root/bin/x86sim"
@@ -164,7 +167,7 @@ setup_rc=0 tool=failed run 1 setup toolchain
 touch "$root/Xcode archive.xip"
 run 0 setup sdk --xip "$root/Xcode archive.xip"
 cred=$XDG_CONFIG_HOME/harbor/x86sim/credentials
-echo secret-marker > "$cred"
+echo secret-marker >"$cred"
 chmod 0644 "$cred"
 run 2 doctor --json
 [[ ! -s $trace ]] || bad 'unsafe credentials reached payload'
@@ -181,12 +184,12 @@ check '.devices == [{name:"Test Phone",model:"Phone",runtime:"22A1",state:"runni
 selected_build=22A2 run 1 device create --name 'Test Phone' --model Phone --runtime 22A1 --json
 data=$XDG_DATA_HOME/harbor/x86sim
 mkdir -p "$data/x86sim-dev/swift/usr/bin" "$data/home/.local/bin"
-printf '#!/usr/bin/env bash\nexit 25\n' > "$data/x86sim-dev/swift/usr/bin/swift"
-printf '#!/usr/bin/env bash\nexit 26\n' > "$data/home/.local/bin/xtool"
+printf '#!/usr/bin/env bash\nexit 25\n' >"$data/x86sim-dev/swift/usr/bin/swift"
+printf '#!/usr/bin/env bash\nexit 26\n' >"$data/home/.local/bin/xtool"
 chmod +x "$data/x86sim-dev/swift/usr/bin/swift" "$data/home/.local/bin/xtool"
 run 25 exec -- swift --version
 run 26 exec -- xtool --version
-cat > "$root/assert-env" <<'CHILD'
+cat >"$root/assert-env" <<'CHILD'
 [[ $X86SIM_DATA == "$1/data/harbor/x86sim" && $X86SIM_CACHE == "$1/cache/harbor/x86sim" &&
    $XDG_CONFIG_HOME == "$1/config/harbor/x86sim" && $XDG_RUNTIME_DIR == "$1/run/harbor-x86sim" &&
    $SWIFTLY_HOME_DIR == "$X86SIM_DATA/toolchain" && -z ${SDKROOT-} && $2 == "* ;" ]] && exit 27
@@ -201,7 +204,7 @@ run 23 exec -- x86sim device create --name update --model Phone --runtime 22A1 -
 run 24 exec -- x86sim install 'My App.app'
 [[ ! -e $root/ordinary && ! -e $HOME ]] || bad 'ordinary state modified'
 mkdir "$root/run/harbor-x86sim-hub"
-echo '{}' > "$root/run/harbor-x86sim-hub/x86sim-serve.json"
+echo '{}' >"$root/run/harbor-x86sim-hub/x86sim-serve.json"
 serve_rc=1 run 3 hub status --json
 check '.hubReady == false and .blockers == ["hub"]'
 run 0 doctor --json

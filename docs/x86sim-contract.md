@@ -47,11 +47,11 @@ started, the child owns stdin, stdout, stderr and exit status.
   "runtimeReady": false,
   "hubReady": false,
   "checks": [
-    {"id":"package","status":"ok"},
-    {"id":"toolchain","status":"ok"},
-    {"id":"sdk","status":"ok"},
-    {"id":"runtime","status":"unavailable"},
-    {"id":"hub","status":"unavailable"}
+    { "id": "package", "status": "ok" },
+    { "id": "toolchain", "status": "ok" },
+    { "id": "sdk", "status": "ok" },
+    { "id": "runtime", "status": "unavailable" },
+    { "id": "hub", "status": "unavailable" }
   ],
   "blockers": ["runtime", "hub"]
 }
@@ -87,23 +87,23 @@ valid, not a probe failure.
 
 ## Exit status and state
 
-| Exit | Meaning before child execution |
-| --- | --- |
-| 0 | Requested operation satisfied. Offline doctor requires only the package; live doctor requires all checks. |
-| 1 | Operation failed or a required prerequisite is broken. |
-| 2 | Invalid arguments or configuration. |
-| 3 | Optional provisioning needed by the operation is unavailable. |
+| Exit | Meaning before child execution                                                                            |
+| ---- | --------------------------------------------------------------------------------------------------------- |
+| 0    | Requested operation satisfied. Offline doctor requires only the package; live doctor requires all checks. |
+| 1    | Operation failed or a required prerequisite is broken.                                                    |
+| 2    | Invalid arguments or configuration.                                                                       |
+| 3    | Optional provisioning needed by the operation is unavailable.                                             |
 
 Reject invalid input first. Broken checks take precedence over unavailable
 ones. Only `doctor` aggregates all checks; other commands consider only their
 prerequisites. A missing optional runtime must not block SDK setup.
 
-| Directory | Contents |
-| --- | --- |
-| `$XDG_DATA_HOME/harbor/x86sim/` | Installed toolchain, runtimes and persistent devices |
-| `$XDG_CACHE_HOME/harbor/x86sim/` | Disposable downloads and extraction cache |
-| `$XDG_CONFIG_HOME/harbor/x86sim/` | SwiftPM SDK bundle, configuration and separate `credentials` file |
-| `$XDG_RUNTIME_DIR/harbor-x86sim/` | Client process state and locks |
+| Directory                             | Contents                                                                            |
+| ------------------------------------- | ----------------------------------------------------------------------------------- |
+| `$XDG_DATA_HOME/harbor/x86sim/`       | Installed toolchain, runtimes and persistent devices                                |
+| `$XDG_CACHE_HOME/harbor/x86sim/`      | Disposable downloads and extraction cache                                           |
+| `$XDG_CONFIG_HOME/harbor/x86sim/`     | SwiftPM SDK bundle, configuration and separate `credentials` file                   |
+| `$XDG_RUNTIME_DIR/harbor-x86sim/`     | Client process state and locks                                                      |
 | `$XDG_RUNTIME_DIR/harbor-x86sim-hub/` | Private `x86sim-serve.json` and transient hub state, removed when the service stops |
 
 Unset or empty data, cache and config roots default respectively to
