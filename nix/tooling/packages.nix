@@ -85,5 +85,6 @@ in {
   freecad = self.packages.${system}.cad-gui;
   blender = pkgs.blender;
   openpencil = self.packages.${system}.open-pencil-cli;
+  inherit (self.packages.${system}) x86sim harbor-x86sim;
   macos-sdk = pkgs.callPackage ../../components/rust/nix/validate-macos-sdk.nix {};
 }
